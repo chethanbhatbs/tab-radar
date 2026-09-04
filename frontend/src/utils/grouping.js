@@ -12,6 +12,11 @@ export function getDomain(url) {
 // uses Google S2, since it has no local cache to read.
 const IS_EXTENSION_CTX = typeof chrome !== 'undefined' && !!chrome.runtime?.id && !!chrome.runtime?.getURL;
 
+// Hosts that serve a distinct favicon per product path under a single origin.
+// These are looked up by full page URL (not origin) so each product keeps its
+// own icon instead of borrowing the origin's default.
+const PER_PRODUCT_FAVICON_HOSTS = /(^|\.)docs\.google\.com$/i;
+
 function _localFaviconUrl(pageUrl, size = 32) {
   const u = new URL(chrome.runtime.getURL('/_favicon/'));
   u.searchParams.set('pageUrl', pageUrl);
@@ -27,7 +32,16 @@ export function getFaviconUrl(url, chromeFavIconUrl) {
         // per-page favicons (GitHub's PR-status check/cross icons, notification
         // badges) would otherwise replace their recognizable logo in the list.
         const u = new URL(url);
-        const target = (u.protocol === 'http:' || u.protocol === 'https:') ? `${u.origin}/` : url;
+        const isHttp = u.protocol === 'http:' || u.protocol === 'https:';
+        // Exception: some hosts serve a DIFFERENT favicon per product under one
+        // origin (docs.google.com → green Sheets, blue Docs, yellow Slides).
+        // Origin-lookup there hands every product the generic Docs icon, so for
+        // these hosts we key on the full page URL to get the right product icon.
+        const target = !isHttp
+          ? url
+          : PER_PRODUCT_FAVICON_HOSTS.test(u.hostname)
+            ? url
+            : `${u.origin}/`;
         return _localFaviconUrl(target);
       } catch {}
     }
@@ -129,7 +143,7 @@ function _showLetterAvatar(img, urlHint) {
 // docs.google.com editor URLs collapse to their document ID so any view of the
 // same document counts as a duplicate. useSettings syncs the flag here so every
 // dedupe consumer (Sidebar, panels, chromeAdapter) applies one consistent rule.
-let _smartDupMatching = true;
+let _smartDupMatching = false;
 export function setSmartDuplicateMatching(enabled) {
   _smartDupMatching = enabled !== false;
 }

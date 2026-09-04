@@ -604,16 +604,7 @@ export function Sidebar({ onCollapse }) {
                 Clear
               </button>
             )}
-            <button
-              onClick={handleBulkClose}
-              disabled={selectedTabIds.size === 0}
-              className="cursor-pointer shrink-0 whitespace-nowrap flex items-center gap-1 text-[10px] font-heading font-semibold text-destructive hover:text-destructive/80
-                disabled:opacity-40 disabled:cursor-not-allowed transition-colors px-2 py-1 rounded-md bg-destructive/10 hover:bg-destructive/15"
-              data-testid="bulk-close-btn"
-            >
-              <Trash2 size={11} strokeWidth={2} />
-              Close {selectedTabIds.size}
-            </button>
+            {/* Order: "Close rest" on the left, "Close N" on the right. */}
             <button
               onClick={handleCloseOthers}
               disabled={selectedTabIds.size === 0 || othersToClose.length === 0}
@@ -626,6 +617,16 @@ export function Sidebar({ onCollapse }) {
             >
               <ListX size={11} strokeWidth={2} />
               Close rest{othersToClose.length > 0 ? ` (${othersToClose.length})` : ''}
+            </button>
+            <button
+              onClick={handleBulkClose}
+              disabled={selectedTabIds.size === 0}
+              className="cursor-pointer shrink-0 whitespace-nowrap flex items-center gap-1 text-[10px] font-heading font-semibold text-destructive hover:text-destructive/80
+                disabled:opacity-40 disabled:cursor-not-allowed transition-colors px-2 py-1 rounded-md bg-destructive/10 hover:bg-destructive/15"
+              data-testid="bulk-close-btn"
+            >
+              <Trash2 size={11} strokeWidth={2} />
+              Close {selectedTabIds.size}
             </button>
           </div>
         )}

@@ -11,7 +11,7 @@ const DEFAULT_SETTINGS = {
   showFavicons: true,
   showUrls: true,
   confirmActions: false,
-  smartDuplicateMatching: true,
+  smartDuplicateMatching: false,
   showTabCountBadge: true,
   compactMode: false,
   // Auto-close rules (persisted so they survive panel switches)

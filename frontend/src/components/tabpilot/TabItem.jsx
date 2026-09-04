@@ -61,7 +61,6 @@ function TabItemImpl({
               ? 'bg-primary/[0.16] text-foreground font-medium'
               : 'hover:bg-[hsl(var(--hover-subtle))] text-foreground/75'
             }
-            ${isSuspended ? 'opacity-60' : ''}
           `}
         >
 
@@ -85,8 +84,10 @@ function TabItemImpl({
             </div>
           )}
 
-          {/* Favicon + status indicators */}
-          <div className="w-4 h-4 shrink-0 flex items-center justify-center relative rounded bg-secondary/50">
+          {/* Favicon + status indicators — only the icon/title are dimmed when a
+              tab is paused, so the checkbox and close (X) stay fully usable and
+              paused tabs can be selected + closed like any other. */}
+          <div className={`w-4 h-4 shrink-0 flex items-center justify-center relative rounded bg-secondary/50 ${isSuspended ? 'opacity-60' : ''}`}>
             {isSuspended ? (
               <Pause size={12} className="text-muted-foreground/40" strokeWidth={1.5} />
             ) : faviconUrl ? (
@@ -104,7 +105,7 @@ function TabItemImpl({
           </div>
 
           {/* Title + URL */}
-          <div className="flex-1 min-w-0">
+          <div className={`flex-1 min-w-0 ${isSuspended ? 'opacity-60' : ''}`}>
             <div className={`font-body leading-tight truncate ${compact ? 'text-[11px]' : 'text-[11.5px]'}`}>
               {highlightText ? highlightText(tab.title) : tab.title}
             </div>
