@@ -24,7 +24,7 @@ Tab Radar reads your open tabs, windows, and tab groups to display and manage th
 
 ## Optional profile switching (native messaging)
 
-The Chrome profile switcher is off by default. If you enable it, Tab Radar asks Chrome for the optional `nativeMessaging` permission and talks to a small helper script that you install yourself from this repository. The helper reads Chrome's local profile list (names and avatars only, from Chrome's `Local State` file) and can launch Chrome with a chosen profile. It reads no passwords, history, or browsing data, and makes no network requests. Decline the permission or uninstall the helper at any time (`native-host/uninstall.sh`).
+The Chrome profile switcher is off by default. If you enable it, Tab Radar asks Chrome for the optional `nativeMessaging` permission and talks to a small helper script that you install yourself from this repository. The helper reads Chrome's local profile list from Chrome's `Local State` file: profile names, avatars, and the Google account name and email signed in to each profile, so the panel can label them. To work out which profile it is running in, it also checks each profile's `Preferences` file for Tab Radar's extension ID and looks at the command lines of running Chrome processes. It can launch Chrome with a chosen profile. This information is only shown in the panel; it is never stored or sent anywhere. The helper reads no passwords, history, or browsing data, and makes no network requests. Decline the permission or uninstall the helper at any time (`native-host/uninstall.sh`).
 
 ## Data removal
 

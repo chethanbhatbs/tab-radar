@@ -32,7 +32,7 @@ jobs:
 
       - name: Package extension zip (manifest at zip root — Chrome Web Store format)
         working-directory: extension/tabpilot
-        run: zip -r ../../tab-radar.zip . -x '*.DS_Store' -x 'README.md'
+        run: zip -r ../../tab-radar.zip . -x '*.DS_Store' -x 'README.md' -x 'icons/source.png'
 
       - uses: actions/upload-artifact@v4
         with:

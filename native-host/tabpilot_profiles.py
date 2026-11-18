@@ -268,7 +268,7 @@ def main():
     action = message.get('action')
 
     if action == 'ping':
-        response = {'status': 'ok', 'version': '1.2.0'}
+        response = {'status': 'ok', 'version': '1.3.0'}
     elif action == 'get-profiles':
         response = get_chrome_profiles()
     elif action == 'switch-profile':

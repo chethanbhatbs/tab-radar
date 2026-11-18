@@ -79,7 +79,7 @@ roots = [
     f"{home}/.config/BraveSoftware/Brave-Browser",
     f"{home}/.config/microsoft-edge",
 ]
-def looks_like(n): return bool(n) and "pilot" in n.lower() and "tab" in n.lower()
+def looks_like(n): return bool(n) and "tab" in n.lower() and ("radar" in n.lower() or "pilot" in n.lower())
 found = set()
 for root in roots:
     if not os.path.isdir(root):

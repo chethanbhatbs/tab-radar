@@ -45,6 +45,7 @@ Open source: https://github.com/chethanbhatbs/tab-radar
 Tab Radar is a side-panel tab manager: it lets users search, switch, organize, deduplicate, suspend, and focus their open Chrome tabs and windows.
 
 ## Permission justifications (Privacy tab — one per permission)
+- sidePanel: Show Tab Radar in Chrome's side panel, which is the extension's whole user interface.
 - tabs: Read and act on the user's open tabs (switch, close, move, pin, mute) — the core function.
 - tabGroups: Collapse and create tab groups for Focus Mode and organization.
 - history: Render the Activity view (the user's own visit trends), computed locally.
