@@ -1,6 +1,6 @@
 import { memo } from 'react';
-import { getDomain, getFaviconUrl, handleFaviconError, getLetterAvatar } from '@/utils/grouping';
-import { Pin, Volume2, VolumeX, X, Loader2, Copy, Check, Star, CirclePause } from 'lucide-react';
+import { getDisplayDomain, getFaviconUrl, handleFaviconError, getLetterAvatar } from '@/utils/grouping';
+import { Pin, Volume2, VolumeX, X, Loader2, Copy, Star, CirclePause } from 'lucide-react';
 import {
   ContextMenu, ContextMenuContent, ContextMenuItem,
   ContextMenuSeparator, ContextMenuSub, ContextMenuSubTrigger,
@@ -39,7 +39,7 @@ function TabItemImpl({
   isFavorite, toggleFavorite,
   hideStar = false,  // suppress the star slot (used inside the Favorites box)
 }) {
-  const domain = getDomain(tab.url);
+  const domain = getDisplayDomain(tab.url);
   const faviconUrl = showFavicons ? getFaviconUrl(tab.url, tab.favIconUrl) : null;
   const avatar = !faviconUrl ? getLetterAvatar(tab.url) : null;
   const isLoading = tab.status === 'loading';
@@ -65,6 +65,8 @@ function TabItemImpl({
   const row = (
         <div
           data-testid={`tab-item-${tab.id}`}
+          data-tab-id={tab.id}
+          tabIndex={-1}
           draggable
           onDragStart={(e) => { e.currentTarget.classList.add('tp-dragging'); onDragStart?.(e, tab); }}
           onDragEnd={(e) => { e.currentTarget.classList.remove('tp-dragging'); onDragEnd?.(e); }}
@@ -76,12 +78,20 @@ function TabItemImpl({
             onSwitch(tab.id);
           }}
           aria-label={isSuspended ? `${tab.title}, paused by Chrome` : undefined}
-          className={`tr-row ${compact ? 'compact' : ''} ${isActive ? 'active' : ''} ${isSuspended ? 'paused' : ''}`}
+          className={`tr-row ${compact ? 'compact' : ''} ${isActive ? 'active' : ''} ${isSuspended ? 'paused' : ''} ${isSelected ? 'selected' : ''}`}
         >
+          {/* Native checkbox (accent-color). It toggles the same way the row does,
+              and stops there so one click never toggles twice. */}
           {selectMode && (
-            <span className={`tr-cb ${isSelected ? 'on' : ''}`} data-testid={`select-checkbox-${tab.id}`}>
-              {isSelected && <Check strokeWidth={3} />}
-            </span>
+            <input
+              type="checkbox"
+              className="tr-cbx"
+              checked={!!isSelected}
+              onChange={() => {}}
+              onClick={(e) => { e.stopPropagation(); onToggleSelect?.(tab.id); }}
+              aria-label={`Select ${tab.title}`}
+              data-testid={`select-checkbox-${tab.id}`}
+            />
           )}
 
           {/* Favicon: greyed out (not replaced) when the tab is paused */}

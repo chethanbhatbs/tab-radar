@@ -1,5 +1,5 @@
 import { useState, useRef, useCallback, useEffect, useMemo } from 'react';
-import { ArrowLeft, Timer, Check, Minus, Star, Flame, Focus, Pause, Play, VolumeX, Volume2, CopyMinus, PanelLeftClose } from 'lucide-react';
+import { ArrowLeft, Timer, Star, Flame, Focus, Pause, Play, VolumeX, Volume2, CopyMinus, PanelLeftClose, CirclePause, Trash2, ListFilter, X } from 'lucide-react';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { SearchBar } from './SearchBar';
@@ -16,8 +16,7 @@ import { HelpPanel } from './HelpPanel';
 import { CommandPalette } from './CommandPalette';
 import { AutoClosePanel } from './AutoClosePanel';
 import { ProfilePanel } from './ProfilePanel';
-import { ProfileSwitcher } from './ProfileSwitcher';
-import { StatsBar } from './StatsBar';
+import { ProfileSwitcher, FooterStats } from './ProfileSwitcher';
 import { TourGuide, shouldShowTour } from './TourGuide';
 import { isExtensionContext } from '@/utils/chromeAdapter';
 import { useMockTabs } from '@/hooks/useMockTabs';
@@ -26,6 +25,7 @@ import { useSearch } from '@/hooks/useSearch';
 import { useSettings } from '@/hooks/useSettings';
 import { useFavorites } from '@/hooks/useFavorites';
 import { toast } from 'sonner';
+import { withListTransition } from '@/utils/listTransition';
 
 // Adaptive hook: both always called (React rules of hooks), Chrome one used in extension context
 function useTabsAdapter() {
@@ -40,10 +40,13 @@ export function Sidebar({ onCollapse }) {
   const { settings, updateSetting } = useSettings();
   const { favorites, toggleFavorite, isFavorite } = useFavorites();
   const searchInputRef = useRef(null);
+  // The tab list (both views): scope of the close / undo view transitions and of
+  // keyboard row navigation.
+  const listRef = useRef(null);
+  const animateList = useCallback((update) => withListTransition(listRef.current, update), []);
 
   const [activePanel, setActivePanel] = useState(null);
   const [viewMode, setViewMode] = useState('window');
-  const [selectedTabIdx, setSelectedTabIdx] = useState(-1);
   const [visitCounts, setVisitCounts] = useState({});
   const [cmdPaletteOpen, setCmdPaletteOpen] = useState(false);
   const [showTour, setShowTour] = useState(() => shouldShowTour());
@@ -147,6 +150,15 @@ export function Sidebar({ onCollapse }) {
     setSelectedTabIds(new Set());
   }, []);
 
+  // Select (on) or unselect (off) a set of tabs at once: a site's checkbox.
+  const selectTabs = useCallback((ids, on) => {
+    setSelectedTabIds(prev => {
+      const next = new Set(prev);
+      ids.forEach(id => (on ? next.add(id) : next.delete(id)));
+      return next;
+    });
+  }, []);
+
   const selectAllInWindow = useCallback((windowId) => {
     const win = tabs.windows.find(w => w.id === windowId);
     if (!win) return;
@@ -167,23 +179,28 @@ export function Sidebar({ onCollapse }) {
     return filteredWindows.filter(w => w.tabs.length > 0 && w.tabs.every(t => closing.has(t.id))).length;
   }, [filteredWindows]);
 
-  // Every bulk close goes through here: one batched remove, one toast, one undo.
-  const closeTabsWithUndo = useCallback((ids, summary) => {
-    tabs.closeTabs(ids);
+  // One toast with Undo for any close of `count` tabs; Undo reopens them all.
+  const undoToast = useCallback((summary, count) => {
     toast.success(summary, {
       duration: 6000,
       action: {
         label: 'Undo',
-        onClick: async () => {
-          const restored = await tabs.undoCloseTabs(ids.length);
+        onClick: () => animateList(async () => {
+          const restored = await tabs.undoCloseTabs(count);
           toast.info(
             restored > 0 ? `Restored ${restored} tab${restored > 1 ? 's' : ''}` : 'Nothing left to restore',
             { duration: 2000 }
           );
-        },
+        }),
       },
     });
-  }, [tabs]);
+  }, [tabs, animateList]);
+
+  // Every bulk close goes through here: one batched remove, animated, one toast, one undo.
+  const closeTabsWithUndo = useCallback((ids, summary) => {
+    animateList(() => tabs.closeTabs(ids));
+    undoToast(summary, ids.length);
+  }, [tabs, animateList, undoToast]);
 
   const handleBulkClose = useCallback(() => {
     const ids = [...selectedTabIds];
@@ -270,19 +287,23 @@ export function Sidebar({ onCollapse }) {
   const handleCloseTab = useCallback((tabId) => {
     const tabTitle = tabs.allTabs.find(t => t.id === tabId)?.title?.slice(0, 35) || 'Tab';
     withConfirm(`Close "${tabTitle}"?`, () => {
-      tabs.closeTab(tabId);
+      animateList(() => tabs.closeTab(tabId));
       toast.success(`Closed: ${tabTitle}`, {
         duration: 3000,
-        action: { label: 'Undo', onClick: () => tabs.undoCloseTab() },
+        action: { label: 'Undo', onClick: () => animateList(() => tabs.undoCloseTab()) },
       });
     });
-  }, [tabs, withConfirm]);
+  }, [tabs, withConfirm, animateList]);
 
-  const handleCloseDuplicates = useCallback(async () => {
-    const count = await tabs.closeDuplicates();
-    if (count > 0) toast.success(`Closed ${count} duplicate tab${count > 1 ? 's' : ''}`);
-    else toast.info('No duplicates found');
-  }, [tabs]);
+  // Same single toast + Undo as every other bulk close.
+  const handleCloseDuplicates = useCallback(() => {
+    if (duplicateInfo.count === 0) { toast.info('No duplicates found'); return; }
+    animateList(async () => {
+      const count = await tabs.closeDuplicates();
+      if (count > 0) undoToast(`Closed ${count} duplicate tab${count > 1 ? 's' : ''}`, count);
+      else toast.info('No duplicates found');
+    });
+  }, [tabs, duplicateInfo.count, animateList, undoToast]);
 
   // Toolbar "Group by site" toggle. In another panel the button shows unpressed,
   // so a click there means "show the list by site"; in the list it flips.
@@ -322,13 +343,24 @@ export function Sidebar({ onCollapse }) {
     else toast.info('No suspended tabs');
   }, [tabs]);
 
-  // Footer paused-tabs popover: close every visible tab Chrome has paused, with
-  // the same single toast + Undo every bulk close uses.
+  // Paused tabs as a group. Close: every visible tab Chrome has paused, with the
+  // same single toast + Undo every bulk close uses (More menu and footer).
+  // Select: enter select mode with exactly the paused tabs ticked, so the action
+  // bar can close them or keep only them.
+  const pausedIds = useMemo(
+    () => filteredAllTabs.filter(t => tabs.suspendedTabs.has(t.id)).map(t => t.id),
+    [filteredAllTabs, tabs.suspendedTabs]
+  );
   const handleClosePaused = useCallback(() => {
-    const ids = filteredAllTabs.filter(t => tabs.suspendedTabs.has(t.id)).map(t => t.id);
-    if (ids.length === 0) { toast.info('No paused tabs'); return; }
-    closeTabsWithUndo(ids, `Closed ${ids.length} paused tab${ids.length > 1 ? 's' : ''}`);
-  }, [filteredAllTabs, tabs.suspendedTabs, closeTabsWithUndo]);
+    if (pausedIds.length === 0) { toast.info('No paused tabs'); return; }
+    closeTabsWithUndo(pausedIds, `Closed ${pausedIds.length} paused tab${pausedIds.length > 1 ? 's' : ''}`);
+  }, [pausedIds, closeTabsWithUndo]);
+  const handleSelectPaused = useCallback(() => {
+    if (pausedIds.length === 0) { toast.info('No paused tabs'); return; }
+    setActivePanel(null);
+    setSelectMode(true);
+    setSelectedTabIds(new Set(pausedIds));
+  }, [pausedIds]);
 
   const handleUnmuteAll = useCallback(() => {
     tabs.unmuteAll();
@@ -343,40 +375,55 @@ export function Sidebar({ onCollapse }) {
     toast.success(`Kept open: ${tab?.title?.slice(0, 35) || 'Tab'}`, { duration: 1500 });
   }, [tabs]);
 
+  // Keyboard. Rows are focusable (tabIndex -1) and keys act only on the row that
+  // has focus, so nothing can act on a tab you cannot see. ArrowDown from the
+  // search field (or nowhere) enters the list; Up/Down move between visible rows;
+  // Enter opens (or ticks, in select mode); Delete/Backspace closes. Esc leaves
+  // select mode.
   useEffect(() => {
     const handler = (e) => {
-      // Keys inside the toolbar or the More menu belong to them (focusgroup arrow
-      // keys, Enter on a menu item); never also move or open the tab selection.
-      if (e.target.closest?.('[focusgroup], [popover]')) return;
-      // Cmd+K (mac) / Ctrl+K (win/linux) opens the command palette — the
-      // Spotlight-style quick switcher advertised on the landing page. This is a
-      // visible overlay (unambiguous feedback), unlike silently focusing the
-      // inline search. toLowerCase() so it fires regardless of caps/shift.
+      // Keys inside the toolbar, the More menu, the action bar or an open
+      // suggestion list belong to them.
+      if (e.defaultPrevented || e.target.closest?.('[focusgroup], [popover], [role="menu"], [role="dialog"]')) return;
+      // Cmd+K (mac) / Ctrl+K (win/linux) opens the command palette.
       if ((e.metaKey || e.ctrlKey) && !e.shiftKey && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         setCmdPaletteOpen(true);
         return;
       }
       if (cmdPaletteOpen) return;
-      if (e.key === 'ArrowDown') {
+      if (e.key === 'Escape' && selectMode) { setSelectMode(false); setSelectedTabIds(new Set()); return; }
+
+      const row = e.target.closest?.('.tr-row');
+      const rows = () => [...(listRef.current?.querySelectorAll('.tr-row') || [])].filter(r => r.checkVisibility());
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        const outside = e.target === document.body || e.target === searchInputRef.current;
+        if (!row && !(outside && e.key === 'ArrowDown')) return;
+        const list = rows();
+        const next = row ? list[list.indexOf(row) + (e.key === 'ArrowDown' ? 1 : -1)] : list[0];
+        if (!next) return;
         e.preventDefault();
-        setSelectedTabIdx(prev => Math.min(prev + 1, filteredAllTabs.length - 1));
-      } else if (e.key === 'ArrowUp') {
+        next.focus();
+        next.scrollIntoView({ block: 'nearest' });
+        return;
+      }
+      if (!row || e.target !== row) return;
+      const tab = filteredAllTabs.find(t => String(t.id) === row.dataset.tabId);
+      if (!tab) return;
+      if (e.key === 'Enter') {
         e.preventDefault();
-        setSelectedTabIdx(prev => Math.max(prev - 1, 0));
-      } else if (e.key === 'Enter' && selectedTabIdx >= 0) {
-        // Index into the SAME list the arrow keys navigate (filtered), not the
-        // full tab list — otherwise a search filter selects the wrong tab.
-        const tab = filteredAllTabs[selectedTabIdx];
-        if (tab) handleSwitchTab(tab.id);
-      } else if ((e.key === 'Delete' || e.key === 'Backspace') && selectedTabIdx >= 0 && document.activeElement?.tagName !== 'INPUT') {
-        const tab = filteredAllTabs[selectedTabIdx];
-        if (tab) handleCloseTab(tab.id);
+        if (selectMode) toggleTabSelection(tab.id); else handleSwitchTab(tab.id);
+      } else if ((e.key === 'Delete' || e.key === 'Backspace') && !selectMode) {
+        e.preventDefault();
+        const list = rows();
+        const i = list.indexOf(row);
+        (list[i + 1] || list[i - 1])?.focus(); // keep focus in the list
+        handleCloseTab(tab.id);
       }
     };
     window.addEventListener('keydown', handler);
     return () => window.removeEventListener('keydown', handler);
-  }, [selectedTabIdx, filteredAllTabs, handleSwitchTab, handleCloseTab, cmdPaletteOpen, tabs]);
+  }, [filteredAllTabs, handleSwitchTab, handleCloseTab, toggleTabSelection, cmdPaletteOpen, selectMode]);
 
   const sharedTabProps = {
     showFavicons: settings.showFavicons,
@@ -406,6 +453,7 @@ export function Sidebar({ onCollapse }) {
     selectedTabIds,
     onToggleSelect: toggleTabSelection,
     onSelectAllInWindow: selectAllInWindow,
+    onSelectTabs: selectTabs,
   };
 
   // Everything that is not search, view switch or select lives in the toolbar's
@@ -417,6 +465,8 @@ export function Sidebar({ onCollapse }) {
     { id: 'sep1', sep: true },
     { id: 'suspend', icon: Pause, label: 'Suspend background tabs', onClick: handleSuspendBackground },
     { id: 'resume', icon: Play, label: 'Resume paused tabs', onClick: handleUnsuspendAll },
+    { id: 'select-paused', icon: CirclePause, label: 'Select paused tabs', onClick: handleSelectPaused },
+    { id: 'close-paused', icon: Trash2, label: 'Close paused tabs', onClick: handleClosePaused },
     { id: 'mute', icon: VolumeX, label: 'Mute all', onClick: () => { tabs.muteAll(); toast.success('All tabs muted'); } },
     { id: 'unmute', icon: Volume2, label: 'Unmute all', onClick: handleUnmuteAll },
     { id: 'dupes', icon: CopyMinus, label: 'Close duplicates', onClick: handleCloseDuplicates },
@@ -442,7 +492,7 @@ export function Sidebar({ onCollapse }) {
             onUnhideTabs={tabs.unhideTabs}
             persistedFocus={persistedFocus}
           />
-          <StatsBar allTabs={tabs.allTabs} suspendedCount={tabs.suspendedTabs.size} dupCount={duplicateInfo.count} />
+          <div className="tr-foot"><FooterStats allTabs={tabs.allTabs} suspendedCount={tabs.suspendedTabs.size} dupCount={duplicateInfo.count} /></div>
         </div>
       </TooltipProvider>
     );
@@ -501,74 +551,6 @@ export function Sidebar({ onCollapse }) {
         </div>
         <RowHints />
 
-        {/* Bulk action bar: checkbox (select all / clear) + count + hint, then
-            Close these · Keep only these · Cancel. A greyed-out button explains
-            why on hover. */}
-        {selectMode && (() => {
-          const n = selectedTabIds.size;
-          const total = filteredAllTabs.length;
-          const allSel = total > 0 && n === total;
-          const keepDisabledWhy = n === 0
-            ? 'Select the tabs you want to keep first.'
-            : othersToClose.length > 0
-              ? null
-              : allSel
-                ? 'Nothing else to close. Unselect some tabs first.'
-                : 'Nothing else to close. Pinned tabs are always kept.';
-          return (
-            <div className="tr-selbar" data-testid="bulk-action-bar">
-              <div className="r1">
-                <button
-                  type="button"
-                  onClick={allSel ? deselectAllTabs : selectAllTabs}
-                  className={`tr-cb cursor-pointer ${allSel ? 'on' : n > 0 ? 'some' : ''}`}
-                  data-testid="select-all-checkbox"
-                  aria-label={allSel ? 'Clear all' : 'Select all'}
-                  title={allSel ? 'Clear all' : 'Select all'}
-                >
-                  {allSel && <Check strokeWidth={3} />}
-                  {n > 0 && !allSel && <Minus strokeWidth={3} />}
-                </button>
-                <span data-testid="selected-count">{n} selected</span>
-                <span className="hint">{n > 0 ? 'Click a tab to unselect it' : 'Click tabs to select them'}</span>
-              </div>
-              <div className="r2">
-                <span className="tr-tipwrap">
-                  <button
-                    type="button"
-                    onClick={handleBulkClose}
-                    disabled={n === 0}
-                    className="tr-btn destructive"
-                    data-testid="bulk-close-btn"
-                    aria-describedby={n === 0 ? 'tr-tip-close' : undefined}
-                  >
-                    Close these
-                  </button>
-                  {n === 0 && <span className="tr-tip" id="tr-tip-close" role="tooltip">Select some tabs first.</span>}
-                </span>
-                <span className="tr-tipwrap">
-                  <button
-                    type="button"
-                    onClick={handleCloseOthers}
-                    disabled={!!keepDisabledWhy}
-                    className="tr-btn secondary"
-                    data-testid="bulk-close-others-btn"
-                    aria-describedby={keepDisabledWhy ? 'tr-tip-keep' : undefined}
-                    title={keepDisabledWhy ? undefined : `Keep the ${n} selected tab${n > 1 ? 's' : ''} and close the other ${othersToClose.length} (pinned tabs are kept)`}
-                  >
-                    Keep only these
-                  </button>
-                  {keepDisabledWhy && <span className="tr-tip" id="tr-tip-keep" role="tooltip">{keepDisabledWhy}</span>}
-                </span>
-                <span className="sp" />
-                <button type="button" onClick={toggleSelectMode} className="tr-btn ghost" data-testid="bulk-cancel-btn">
-                  Cancel
-                </button>
-              </div>
-            </div>
-          );
-        })()}
-
         {/* Back button — always visible outside scroll area */}
         {showBackButton && (
           <button
@@ -598,7 +580,7 @@ export function Sidebar({ onCollapse }) {
           ) : activePanel === 'profiles' ? (
             <div className="animate-panel-enter"><ProfilePanel /></div>
           ) : (
-            <div>
+            <div ref={listRef}>
               {/* Duplicate banner sits at the top, next to the tabs it refers to */}
               <DuplicatePanel allTabs={filteredAllTabs} duplicates={duplicateInfo.groups} onCloseDuplicates={handleCloseDuplicates} onCloseTab={handleCloseTab} />
               {/* Favorites section — proper card (border + rounded + tint)
@@ -692,6 +674,58 @@ export function Sidebar({ onCollapse }) {
           )}
           </div>
         </ScrollArea>
+
+        {/* Select mode: compact action bar above the footer. Count, then icon
+            actions with tooltips. An action that cannot run stays focusable
+            (aria-disabled) and its tooltip says why. */}
+        {selectMode && !activePanel && (() => {
+          const n = selectedTabIds.size;
+          const total = filteredAllTabs.length;
+          const allSel = total > 0 && n === total;
+          const keepWhy = n === 0
+            ? 'Select the tabs to keep first'
+            : othersToClose.length > 0 ? null
+              : allSel ? 'Nothing else to close' : 'Nothing else to close. Pinned tabs are always kept';
+          const acts = [
+            { id: 'close', icon: Trash2, label: 'Close selected tabs', tip: n ? `Close ${n} selected` : 'Select tabs to close', off: n === 0, run: handleBulkClose, testid: 'bulk-close-btn' },
+            { id: 'keep', icon: ListFilter, label: 'Keep only selected tabs', tip: keepWhy || `Keep these ${n}, close the other ${othersToClose.length}`, off: !!keepWhy, run: handleCloseOthers, testid: 'bulk-close-others-btn' },
+            { id: 'clear', icon: X, label: 'Clear selection', tip: 'Clear selection', off: n === 0, run: deselectAllTabs, testid: 'bulk-clear-btn' },
+          ];
+          return (
+            <div className="tr-actbar" data-testid="bulk-action-bar">
+              <div className="tr-actbar-in" role="toolbar" aria-label="Selected tabs" {...{ focusgroup: 'toolbar' }}>
+                <input
+                  type="checkbox"
+                  className="tr-cbx"
+                  checked={allSel}
+                  ref={(el) => { if (el) el.indeterminate = n > 0 && !allSel; }}
+                  onChange={allSel ? deselectAllTabs : selectAllTabs}
+                  aria-label="Select all tabs"
+                  data-testid="select-all-checkbox"
+                />
+                <span className="n" data-testid="selected-count" aria-live="polite">{n} selected</span>
+                <span className="sp" />
+                {acts.map(({ id, icon: Icon, label, off, run, testid }) => (
+                  <button
+                    key={id}
+                    type="button"
+                    className="tr-ib"
+                    aria-label={label}
+                    aria-disabled={off || undefined}
+                    onClick={() => { if (!off) run(); }}
+                    data-testid={testid}
+                    {...{ interestfor: `tr-tip-act-${id}` }}
+                  >
+                    <Icon aria-hidden="true" strokeWidth={1.75} />
+                  </button>
+                ))}
+              </div>
+              {acts.map(({ id, tip }) => (
+                <div key={id} id={`tr-tip-act-${id}`} popover="hint" className="tr-hint" aria-hidden="true">{tip}</div>
+              ))}
+            </div>
+          );
+        })()}
 
         <ProfileSwitcher onOpenSettings={() => setActivePanel('settings')} onOpenHelp={() => setActivePanel('help')} onOpenProfiles={() => setActivePanel('profiles')} allTabs={filteredAllTabs} suspendedCount={tabs.suspendedTabs.size} dupCount={duplicateInfo.count} onReopenPaused={handleUnsuspendAll} onClosePaused={handleClosePaused} />
       </div>

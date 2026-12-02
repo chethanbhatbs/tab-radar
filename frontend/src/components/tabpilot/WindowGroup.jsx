@@ -1,9 +1,9 @@
 import { useState, useCallback, useMemo, useRef } from 'react';
-import { ChevronRight, X, Monitor, Check, Minus, MoreHorizontal, Minimize2, FilePlus } from 'lucide-react';
+import { ChevronRight, X, Monitor, MoreHorizontal, Minimize2, FilePlus } from 'lucide-react';
 import { TabItem } from './TabItem';
 import { TabGroupHeader } from './TabGroupHeader';
 import { TAB_GROUP_COLORS } from '@/utils/mockData';
-import { getDomain } from '@/utils/grouping';
+import { getDisplayDomain } from '@/utils/grouping';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, DropdownMenuSeparator
@@ -42,7 +42,7 @@ export function WindowGroup({
   const windowSummary = useMemo(() => {
     const domains = {};
     win.tabs.forEach(t => {
-      const d = getDomain(t.url);
+      const d = getDisplayDomain(t.url);
       domains[d] = (domains[d] || 0) + 1;
     });
     const sorted = Object.entries(domains).sort((a, b) => b[1] - a[1]);
@@ -194,7 +194,7 @@ export function WindowGroup({
             <div
               key={tab.id}
               data-drop-idx={tabIdx}
-              className={`animate-slide-in ${dragOverIdx === tabIdx ? 'border-t-2 border-t-primary' : ''}`}
+              className={dragOverIdx === tabIdx ? 'tr-drop' : undefined}
             >
               <TabItem tab={tab} isActive={tab.active && isFocused} suspended={suspendedTabs?.has(tab.id)}
                 isDuplicate={duplicateTabIds?.has(tab.id)}
@@ -209,7 +209,7 @@ export function WindowGroup({
           <div
             key={tab.id}
             data-drop-idx={tabIdx}
-            className={`animate-slide-in ${dragOverIdx === tabIdx ? 'border-t-2 border-t-primary' : ''}`}
+            className={dragOverIdx === tabIdx ? 'tr-drop' : undefined}
           >
             <TabItem tab={tab} isActive={tab.active && isFocused} suspended={suspendedTabs?.has(tab.id)}
               isDuplicate={duplicateTabIds?.has(tab.id)}
@@ -224,27 +224,27 @@ export function WindowGroup({
 
   return (
     <Collapsible open={isOpen} onOpenChange={setIsOpen}>
-      <div data-testid={`window-group-${win.id}`}>
+      <div className="tr-wgroup" data-testid={`window-group-${win.id}`}>
+        {/* Sticky while its tabs scroll past; gains a hairline only once stuck */}
+        <div className="tr-win-sticky">
         <CollapsibleTrigger asChild>
           <div className="group/window tr-win">
-              {selectMode ? (
-                <button
-                  onClick={(e) => { e.stopPropagation(); onSelectAllInWindow?.(win.id); }}
-                  className="cursor-pointer shrink-0 flex"
-                  data-testid={`select-all-window-${win.id}`}
-                >
-                  {(() => {
-                    const allSel = win.tabs.length > 0 && win.tabs.every(t => selectedTabIds?.has(t.id));
-                    const someSel = win.tabs.some(t => selectedTabIds?.has(t.id));
-                    return (
-                      <span className={`tr-cb ${allSel ? 'on' : someSel ? 'some' : ''}`}>
-                        {allSel && <Check strokeWidth={3} />}
-                        {someSel && !allSel && <Minus strokeWidth={3} />}
-                      </span>
-                    );
-                  })()}
-                </button>
-              ) : (
+              {selectMode ? (() => {
+                const nSel = win.tabs.filter(t => selectedTabIds?.has(t.id)).length;
+                const allSel = win.tabs.length > 0 && nSel === win.tabs.length;
+                return (
+                  <input
+                    type="checkbox"
+                    className="tr-cbx"
+                    checked={allSel}
+                    ref={(el) => { if (el) el.indeterminate = nSel > 0 && !allSel; }}
+                    onChange={() => onSelectAllInWindow?.(win.id)}
+                    onClick={(e) => e.stopPropagation()}
+                    aria-label={`Select all ${win.tabs.length} tabs in ${win.name || 'this window'}`}
+                    data-testid={`select-all-window-${win.id}`}
+                  />
+                );
+              })() : (
                 <ChevronRight
                   className={`tr-win-ic transition-transform duration-200 ${isOpen ? 'rotate-90' : ''}`}
                   strokeWidth={2}
@@ -314,11 +314,12 @@ export function WindowGroup({
             </div>
           </div>
         </CollapsibleTrigger>
+        </div>
 
         <CollapsibleContent>
           <div
             ref={tabListRef}
-            className="pb-0.5"
+            className="tr-win-tabs"
             onDragOver={handleContainerDragOver}
             onDrop={handleContainerDrop}
             onDragLeave={handleContainerDragLeave}
@@ -338,19 +339,18 @@ export function WindowGroup({
                 <>
                   {visible}
                   <button
+                    type="button"
                     data-testid={`show-more-${win.id}`}
                     onClick={() => setShowAllTabs(true)}
-                    className="flex items-center gap-1 w-full px-2 py-1 text-[10px] text-primary/80
-                      hover:text-primary hover:bg-primary/[0.04] transition-colors font-body"
+                    className="tr-more"
                   >
-                    <ChevronRight size={10} strokeWidth={2} />
-                    Show {remaining} more tab{remaining > 1 ? 's' : ''}
+                    Show {remaining} more
                   </button>
                 </>
               );
             })()}
             {/* End-of-list drop indicator */}
-            <div className={`h-1 transition-colors duration-150 ${dragOverIdx === win.tabs.length ? 'border-t-2 border-t-primary' : ''}`} />
+            <div className={`tr-drop-end ${dragOverIdx === win.tabs.length ? 'tr-drop' : ''}`} />
           </div>
         </CollapsibleContent>
       </div>

@@ -1,8 +1,7 @@
 import { useMemo, useState, useEffect } from 'react';
-import { FileText, Volume2, Pause, AlertTriangle, Settings, HelpCircle, Users, ChevronUp, ChevronDown, RotateCcw, Trash2 } from 'lucide-react';
+import { FileText, Volume2, Pause, CopyMinus, Settings, HelpCircle, Users, RotateCcw, Trash2 } from 'lucide-react';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { Root as Popover, Trigger as PopoverTrigger, Portal as PopoverPortal, Content as PopoverContent } from '@radix-ui/react-popover';
-import { normalizeUrl } from '@/utils/grouping';
 import { isExtensionContext, chromeStorageGet, chromeGetProfiles } from '@/utils/chromeAdapter';
 
 // Same avatar palette/logic as the Profiles panel, so the footer avatar matches.
@@ -43,154 +42,108 @@ function useActiveProfile() {
   return profile;
 }
 
-// Footer bar: live tab stats on the left, control cluster on the bottom-right.
-// Profiles get a dedicated icon here (not buried under Settings) so switching
-// Chrome profiles is one click; Settings stays alongside it.
-export function ProfileSwitcher({ onOpenSettings, onOpenHelp, onOpenProfiles, allTabs = [], suspendedCount = 0, dupCount: dupCountProp, onReopenPaused, onClosePaused }) {
-  const activeProfile = useActiveProfile();
+// Footer stats: icon plus number each. Neutral at zero; audio takes the accent
+// and paused / duplicates turn amber when there are any. Each stat has a
+// tooltip (native interest hint) and its words for screen readers. With
+// onReopenPaused / onClosePaused the paused count is a button that opens a
+// small menu to reopen or close every paused tab. Also used by Focus mode.
+export function FooterStats({ allTabs = [], suspendedCount = 0, dupCount = 0, onReopenPaused, onClosePaused }) {
   const [pausedOpen, setPausedOpen] = useState(false);
-  const tabCount = allTabs.length;
-  const audibleCount = useMemo(
-    () => allTabs.filter(t => t.audible && !t.mutedInfo?.muted).length,
-    [allTabs]
-  );
-  const localDupCount = useMemo(() => {
-    const urlMap = {};
-    let d = 0;
-    allTabs.forEach(t => {
-      if (!t.url) return;
-      const n = normalizeUrl(t.url);
-      if (!n) return;
-      if (urlMap[n]) d++;
-      else urlMap[n] = true;
-    });
-    return d;
-  }, [allTabs]);
-  const dupCount = dupCountProp ?? localDupCount;
-
-  // Neutral by default; audio and duplicates keep their colour when non-zero.
+  const audibleCount = useMemo(() => allTabs.filter(t => t.audible && !t.mutedInfo?.muted).length, [allTabs]);
   const stats = [
-    { key: 'tabs', icon: FileText, label: 'Tabs', value: tabCount, cls: 'tabs' },
-    { key: 'audio', icon: Volume2, label: 'Playing audio', value: audibleCount, cls: audibleCount > 0 ? '!text-emerald-500 [&>svg]:!text-emerald-500' : '' },
-    { key: 'paused', icon: Pause, label: 'Paused tabs', value: suspendedCount },
-    { key: 'dupes', icon: AlertTriangle, label: 'Duplicates', value: dupCount, cls: dupCount > 0 ? '!text-rose-500 [&>svg]:!text-rose-500' : '' },
+    { key: 'tabs', icon: FileText, label: 'Tabs', value: allTabs.length, cls: 'tabs' },
+    { key: 'audio', icon: Volume2, label: 'Playing audio', value: audibleCount, cls: audibleCount > 0 ? 'hot' : '' },
+    { key: 'paused', icon: Pause, label: 'Paused tabs', value: suspendedCount, cls: suspendedCount > 0 ? 'amber' : '' },
+    { key: 'dupes', icon: CopyMinus, label: 'Duplicate tabs', value: dupCount, cls: dupCount > 0 ? 'amber' : '' },
   ];
+  const canActOnPaused = suspendedCount > 0 && (onReopenPaused || onClosePaused);
+
+  return (
+    <div className="tr-stats" data-testid="stats-bar">
+      {stats.map(({ key, icon: Icon, label, value, cls }) => {
+        const tipId = `tr-tip-stat-${key}`;
+        const tip = <div id={tipId} popover="hint" className="tr-hint" aria-hidden="true">{label}</div>;
+        if (key === 'paused' && canActOnPaused) {
+          return (
+            <Popover key={key} open={pausedOpen} onOpenChange={setPausedOpen}>
+              <PopoverTrigger asChild>
+                <button type="button" className={`tr-stat btn ${cls}`} data-testid="footer-paused-btn" aria-label={`${value} paused tabs`} {...(pausedOpen ? {} : { interestfor: tipId })}>
+                  <Icon aria-hidden="true" strokeWidth={2} />{value}
+                </button>
+              </PopoverTrigger>
+              {tip}
+              <PopoverPortal>
+                <PopoverContent side="top" align="start" alignOffset={-12} sideOffset={7} className="tr-pop" data-testid="paused-popover" aria-label="Paused tabs">
+                  <div className="t">{value} paused tab{value > 1 ? 's' : ''}</div>
+                  <div className="d">Paused by Chrome to save memory.</div>
+                  <div className="acts">
+                    <button type="button" className="tr-btn" data-testid="paused-reopen-all"
+                      onClick={() => { setPausedOpen(false); onReopenPaused?.(); }}>
+                      <RotateCcw strokeWidth={2} />Reopen all
+                    </button>
+                    <button type="button" className="tr-btn destructive" data-testid="paused-close-all"
+                      onClick={() => { setPausedOpen(false); onClosePaused?.(); }}>
+                      <Trash2 strokeWidth={2} />Close all paused
+                    </button>
+                  </div>
+                </PopoverContent>
+              </PopoverPortal>
+            </Popover>
+          );
+        }
+        // Static stats are not controls, and interest hints need a button or link,
+        // so these keep the Radix hover tooltip; a hidden word gives screen readers the meaning.
+        return (
+          <Tooltip key={key}>
+            <TooltipTrigger asChild>
+              <span className={`tr-stat ${cls}`} data-testid={`stat-${key}`}>
+                <Icon aria-hidden="true" strokeWidth={2} />{value}<span className="sr-only"> {label}</span>
+              </span>
+            </TooltipTrigger>
+            <TooltipContent side="top">{label}</TooltipContent>
+          </Tooltip>
+        );
+      })}
+    </div>
+  );
+}
+
+// Footer bar: stats on the left; Help, Settings, Profiles on the right as icon
+// buttons with native interest tooltips. Profiles sits in the corner, the
+// easiest pointer target, with Help (least used) furthest from it.
+export function ProfileSwitcher({ onOpenSettings, onOpenHelp, onOpenProfiles, allTabs = [], suspendedCount = 0, dupCount = 0, onReopenPaused, onClosePaused }) {
+  const activeProfile = useActiveProfile();
+  const profileTip = activeProfile ? `${activeProfile.name}: switch profile` : 'Profiles and windows';
 
   return (
     <div className="tr-foot" data-testid="profile-bottom-bar">
-        {/* Always show all four — keeps the home footer consistent with the
-            Focus-mode footer (which shows them all), so stats don't appear/vanish. */}
-        <div className="tr-stats" data-testid="stats-bar">
-          {stats.map(({ key, icon: Icon, label, value, cls = '' }) => {
-            // Paused count is a button when there is something paused: it opens a
-            // small popover to reopen or close every paused tab.
-            if (key === 'paused' && value > 0 && (onReopenPaused || onClosePaused)) {
-              return (
-                <Popover key={key} open={pausedOpen} onOpenChange={setPausedOpen}>
-                  <Tooltip>
-                    <TooltipTrigger asChild>
-                      <PopoverTrigger asChild>
-                        <button type="button" className="tr-stat warn" data-testid="footer-paused-btn" aria-label={`${value} paused tabs`}>
-                          <Icon strokeWidth={2} />{value}
-                          {pausedOpen ? <ChevronDown className="chev" strokeWidth={2} /> : <ChevronUp className="chev" strokeWidth={2} />}
-                        </button>
-                      </PopoverTrigger>
-                    </TooltipTrigger>
-                    {!pausedOpen && <TooltipContent side="top">{label}</TooltipContent>}
-                  </Tooltip>
-                  <PopoverPortal>
-                  <PopoverContent side="top" align="start" alignOffset={-12} sideOffset={7} className="tr-pop" data-testid="paused-popover" aria-label="Paused tabs">
-                    <div className="t">{value} paused tab{value > 1 ? 's' : ''}</div>
-                    <div className="d">Paused by Chrome to save memory.</div>
-                    <div className="acts">
-                      <button type="button" className="tr-btn" data-testid="paused-reopen-all"
-                        onClick={() => { setPausedOpen(false); onReopenPaused?.(); }}>
-                        <RotateCcw strokeWidth={2} />Reopen all
-                      </button>
-                      <button type="button" className="tr-btn destructive" data-testid="paused-close-all"
-                        onClick={() => { setPausedOpen(false); onClosePaused?.(); }}>
-                        <Trash2 strokeWidth={2} />Close all paused
-                      </button>
-                    </div>
-                  </PopoverContent>
-                  </PopoverPortal>
-                </Popover>
-              );
-            }
-            return (
-              <Tooltip key={key}>
-                <TooltipTrigger asChild>
-                  <span className={`tr-stat ${cls}`} data-testid={`stat-${key}`}>
-                    <Icon strokeWidth={2} />{value}
-                  </span>
-                </TooltipTrigger>
-                <TooltipContent side="top">{label}</TooltipContent>
-              </Tooltip>
-            );
-          })}
-        </div>
-
-        {/* Help → Settings → Profiles, left to right. The crucial Profiles
-            control sits in the bottom-right corner — the easiest pointer target
-            (Fitts's law) — with Help (least used) furthest from it. */}
-        <div className="flex items-center gap-2">
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <button
-                onClick={onOpenHelp}
-                aria-label="Help"
-                data-testid="footer-help-btn"
-                className="tr-btn ghost icon"
-              >
-                <HelpCircle strokeWidth={2} />
-              </button>
-            </TooltipTrigger>
-            <TooltipContent side="top" className="text-[10px] font-body">Help</TooltipContent>
-          </Tooltip>
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <button
-                onClick={onOpenSettings}
-                aria-label="Settings"
-                data-testid="footer-settings-btn"
-                className="tr-btn ghost icon"
-              >
-                <Settings strokeWidth={2} />
-              </button>
-            </TooltipTrigger>
-            <TooltipContent side="top" className="text-[10px] font-body">Settings</TooltipContent>
-          </Tooltip>
-          {onOpenProfiles && (
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <button
-                  onClick={onOpenProfiles}
-                  aria-label={activeProfile ? `Profile: ${activeProfile.name}` : 'Switch profile'}
-                  data-testid="footer-profiles-btn"
-                  className="tr-btn ghost icon"
-                >
-                  {activeProfile ? (
-                    activeProfile.picture ? (
-                      <img src={activeProfile.picture} alt="" className="w-[18px] h-[18px] rounded-full object-cover ring-1 ring-border/50" />
-                    ) : (
-                      <span
-                        className="w-[18px] h-[18px] rounded-full flex items-center justify-center text-[9px] font-bold text-black/70 ring-1 ring-border/50"
-                        style={{ background: avatarColor(activeProfile.name) }}
-                      >
-                        {(activeProfile.name || '?').charAt(0).toUpperCase()}
-                      </span>
-                    )
-                  ) : (
-                    <Users strokeWidth={2} />
-                  )}
-                </button>
-              </TooltipTrigger>
-              <TooltipContent side="top" className="text-[10px] font-body">
-                {activeProfile ? `${activeProfile.name} · switch profile` : 'Profiles & windows'}
-              </TooltipContent>
-            </Tooltip>
-          )}
-        </div>
+      <FooterStats allTabs={allTabs} suspendedCount={suspendedCount} dupCount={dupCount} onReopenPaused={onReopenPaused} onClosePaused={onClosePaused} />
+      <div className="tr-foot-acts">
+        <button type="button" onClick={onOpenHelp} aria-label="Help" data-testid="footer-help-btn" className="tr-ib" {...{ interestfor: 'tr-tip-help' }}>
+          <HelpCircle aria-hidden="true" strokeWidth={1.75} />
+        </button>
+        <button type="button" onClick={onOpenSettings} aria-label="Settings" data-testid="footer-settings-btn" className="tr-ib" {...{ interestfor: 'tr-tip-settings' }}>
+          <Settings aria-hidden="true" strokeWidth={1.75} />
+        </button>
+        {onOpenProfiles && (
+          <button type="button" onClick={onOpenProfiles} aria-label={activeProfile ? `Profile: ${activeProfile.name}` : 'Switch profile'} data-testid="footer-profiles-btn" className="tr-ib" {...{ interestfor: 'tr-tip-profiles' }}>
+            {activeProfile ? (
+              activeProfile.picture ? (
+                <img src={activeProfile.picture} alt="" className="tr-avatar" />
+              ) : (
+                <span className="tr-avatar" style={{ background: avatarColor(activeProfile.name) }}>
+                  {(activeProfile.name || '?').charAt(0).toUpperCase()}
+                </span>
+              )
+            ) : (
+              <Users aria-hidden="true" strokeWidth={1.75} />
+            )}
+          </button>
+        )}
+      </div>
+      <div id="tr-tip-help" popover="hint" className="tr-hint" aria-hidden="true">Help</div>
+      <div id="tr-tip-settings" popover="hint" className="tr-hint" aria-hidden="true">Settings</div>
+      {onOpenProfiles && <div id="tr-tip-profiles" popover="hint" className="tr-hint" aria-hidden="true">{profileTip}</div>}
     </div>
   );
 }

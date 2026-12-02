@@ -6,6 +6,13 @@ export function getDomain(url) {
   }
 }
 
+// What a person reads as the tab's site. chrome-extension:// pages have a random
+// 32-letter id as their host, which means nothing to anyone, so they read "Extension".
+export function getDisplayDomain(url) {
+  if (url?.startsWith('chrome-extension://')) return 'Extension';
+  return getDomain(url);
+}
+
 // In the extension, favicons come from Chrome's built-in _favicon API (requires
 // the "favicon" permission): served from Chrome's local favicon cache, so no tab
 // URL ever leaves the browser. Only the hosted web demo (no chrome.* APIs) still
