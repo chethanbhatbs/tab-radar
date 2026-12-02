@@ -17,7 +17,7 @@ export function DuplicatePanel({ allTabs, duplicates: duplicatesProp, onCloseDup
 
   return (
     <Collapsible open={isOpen} onOpenChange={setIsOpen}>
-      <div className="mx-2 my-1.5 rounded-md border border-tp-duplicate/30 bg-tp-duplicate/5 overflow-hidden" data-testid="duplicate-panel">
+      <div className="mx-2 my-2 rounded-md border border-tp-duplicate/30 bg-tp-duplicate/5 overflow-hidden" data-testid="duplicate-panel">
         <CollapsibleTrigger asChild>
           <div className="flex items-center justify-between gap-2 px-2.5 py-2 cursor-pointer hover:bg-tp-duplicate/10 transition-colors rounded-md">
             <div className="flex items-center gap-1.5 min-w-0 flex-1">

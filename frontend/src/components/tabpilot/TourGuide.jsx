@@ -19,7 +19,7 @@ const STEPS = [
     iconBg: 'bg-violet-50 dark:bg-violet-500/10',
     selector: '[data-testid="quick-actions"]',
     title: 'The toolbar',
-    description: 'New tab · group by Site · Focus mode · multi-Select. Right-click any tab for pin, mute, move and more.',
+    description: 'View by window or by site · Focus mode · multi-Select. Right-click any tab for pin, mute, move and more.',
   },
   {
     icon: Settings,

@@ -1,5 +1,5 @@
 import { useState, useRef, useCallback, useEffect, useMemo } from 'react';
-import { ArrowLeft, Timer, X as XIcon, Check, Minus, Trash2, ListX, Star, Flame, SlidersHorizontal, Pause, Play, VolumeX, Volume2, ClipboardCheck } from 'lucide-react';
+import { ArrowLeft, Timer, Check, Minus, Star, Flame, SlidersHorizontal, Pause, Play, VolumeX, Volume2, ClipboardCheck } from 'lucide-react';
 import { TooltipProvider, Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, DropdownMenuSeparator, DropdownMenuLabel } from '@/components/ui/dropdown-menu';
 import { ScrollArea } from '@/components/ui/scroll-area';
@@ -290,6 +290,13 @@ export function Sidebar({ onCollapse }) {
     if (activePanel === 'heatmap' || activePanel === 'focus') setActivePanel(null);
   }, [activePanel]);
 
+  // Segmented "By window | By site" control: sets the view instead of flipping it.
+  // Same side effect as the old toggle — leaves heatmap / focus for the list.
+  const handleSetViewMode = useCallback((mode) => {
+    setViewMode(mode);
+    if (activePanel === 'heatmap' || activePanel === 'focus') setActivePanel(null);
+  }, [activePanel]);
+
   const handleToggleHeatmap = useCallback(() => {
     setActivePanel(prev => prev === 'heatmap' ? null : 'heatmap');
     setViewMode('window');
@@ -326,6 +333,14 @@ export function Sidebar({ onCollapse }) {
     else toast.info('No suspended tabs');
   }, [tabs]);
 
+  // Footer paused-tabs popover: close every visible tab Chrome has paused, with
+  // the same single toast + Undo every bulk close uses.
+  const handleClosePaused = useCallback(() => {
+    const ids = filteredAllTabs.filter(t => tabs.suspendedTabs.has(t.id)).map(t => t.id);
+    if (ids.length === 0) { toast.info('No paused tabs'); return; }
+    closeTabsWithUndo(ids, `Closed ${ids.length} paused tab${ids.length > 1 ? 's' : ''}`);
+  }, [filteredAllTabs, tabs.suspendedTabs, closeTabsWithUndo]);
+
   const handleUnmuteAll = useCallback(() => {
     tabs.unmuteAll();
     toast.success('All tabs unmuted');
@@ -346,6 +361,7 @@ export function Sidebar({ onCollapse }) {
     onMuteAll: () => { tabs.muteAll(); toast.success('All tabs muted'); },
     onUnmuteAll: handleUnmuteAll,
     onToggleGrouping: handleToggleGrouping,
+    onSetViewMode: handleSetViewMode,
     onToggleHeatmap: handleToggleHeatmap,
     onToggleFocus: handleToggleFocus,
     onSuspendBackground: handleSuspendBackground,
@@ -436,7 +452,7 @@ export function Sidebar({ onCollapse }) {
   if (activePanel === 'focus') {
     return (
       <TooltipProvider delayDuration={300}>
-        <div className="flex flex-col h-full bg-background font-body" data-testid="sidebar">
+        <div className="tr-panel flex flex-col h-full bg-background font-body" data-testid="sidebar">
           <FocusMode
             allTabs={tabs.allTabs}
             windows={tabs.windows}
@@ -454,7 +470,7 @@ export function Sidebar({ onCollapse }) {
 
   return (
     <TooltipProvider delayDuration={300}>
-      <div className="flex flex-col h-full bg-background font-body" data-testid="sidebar">
+      <div className="tr-panel flex flex-col h-full bg-background font-body" data-testid="sidebar">
         <CommandPalette allTabs={tabs.allTabs} onSwitch={handleSwitchTab} isOpen={cmdPaletteOpen} onClose={() => setCmdPaletteOpen(false)} />
 
         {/* First-time tour */}
@@ -490,16 +506,15 @@ export function Sidebar({ onCollapse }) {
         )}
 
         {/* Header */}
-        <div className="px-2 pt-2 pb-1 space-y-1 bg-background/95 border-b border-border backdrop-blur-md sticky top-0 z-10" data-testid="sidebar-header">
+        <div className="tr-hdr sticky top-0 z-10" data-testid="sidebar-header">
           {/* Row 1: title + panel buttons */}
-          <div className="flex items-center gap-1.5">
+          <div className="tr-brand">
             {/* Wordmark only — the plane mark lives on the Chrome toolbar icon, no need
                 to duplicate it inside the panel. Two-tone matches the landing page. */}
-            <span className="text-[13px] font-heading font-bold tracking-tight shrink-0" data-testid="brand-lockup">
-              <span className="text-foreground">Tab</span>{' '}
-              <span className="text-primary">Radar</span>
+            <span className="tr-wm shrink-0" data-testid="brand-lockup">
+              <span>Tab</span>{' '}
+              <span className="tr-wm-accent">Radar</span>
             </span>
-            <div className="flex-1" />
             {/* More menu — genuinely secondary panels (Settings lives bottom-right) */}
             <DropdownMenu>
               <Tooltip>
@@ -508,13 +523,9 @@ export function Sidebar({ onCollapse }) {
                     <button
                       data-testid="advanced-menu-btn"
                       aria-label="Advanced menu"
-                      className={`cursor-pointer p-1.5 rounded-md transition-all duration-150 active:scale-95
-                        ${['heatmap', 'autoclose', 'help'].includes(activePanel)
-                          ? 'text-primary bg-primary/15'
-                          : 'text-foreground/50 hover:text-foreground hover:bg-[hsl(var(--hover-medium))]'
-                        }`}
+                      className={`tr-btn ghost icon ${['heatmap', 'autoclose', 'help'].includes(activePanel) ? 'on' : ''}`}
                     >
-                      <SlidersHorizontal size={13} strokeWidth={1.8} />
+                      <SlidersHorizontal strokeWidth={2} />
                     </button>
                   </DropdownMenuTrigger>
                 </TooltipTrigger>
@@ -545,9 +556,9 @@ export function Sidebar({ onCollapse }) {
                     data-testid="collapse-sidebar-btn"
                     aria-label="Collapse sidebar"
                     onClick={() => onCollapse()}
-                    className="p-1.5 rounded-md transition-all duration-150 text-foreground/50 hover:text-foreground hover:bg-[hsl(var(--hover-medium))] active:scale-95"
+                    className="tr-btn ghost icon"
                   >
-                    <ArrowLeft size={13} strokeWidth={1.8} />
+                    <ArrowLeft strokeWidth={2} />
                   </button>
                 </TooltipTrigger>
                 <TooltipContent side="bottom" className="text-[10px] font-body">Collapse sidebar</TooltipContent>
@@ -568,68 +579,73 @@ export function Sidebar({ onCollapse }) {
           )}
         </div>
 
-        {/* Bulk action bar */}
-        {selectMode && (
-          <div className="px-2.5 py-1.5 bg-primary/[0.08] border-b border-primary/20 flex flex-wrap items-center gap-2.5" data-testid="bulk-action-bar">
-            {/* Select all / deselect all checkbox */}
-            <button
-              onClick={selectedTabIds.size === filteredAllTabs.length ? deselectAllTabs : selectAllTabs}
-              className="cursor-pointer shrink-0"
-              data-testid="select-all-checkbox"
-              title={selectedTabIds.size === filteredAllTabs.length ? 'Deselect all' : 'Select all'}
-            >
-              <div className={`w-3.5 h-3.5 rounded-[3px] border flex items-center justify-center cursor-pointer transition-all duration-150
-                ${selectedTabIds.size === filteredAllTabs.length
-                  ? 'bg-primary border-primary'
-                  : selectedTabIds.size > 0
-                    ? 'bg-primary/30 border-primary/60'
-                    : 'border-muted-foreground/40 hover:border-muted-foreground/60'
-                }`}
-              >
-                {selectedTabIds.size === filteredAllTabs.length && <Check size={10} className="text-primary-foreground" strokeWidth={3} />}
-                {selectedTabIds.size > 0 && selectedTabIds.size < filteredAllTabs.length && <Minus size={10} className="text-primary" strokeWidth={3} />}
+        {/* Bulk action bar: checkbox (select all / clear) + count + hint, then
+            Close these · Keep only these · Cancel. A greyed-out button explains
+            why on hover. */}
+        {selectMode && (() => {
+          const n = selectedTabIds.size;
+          const total = filteredAllTabs.length;
+          const allSel = total > 0 && n === total;
+          const keepDisabledWhy = n === 0
+            ? 'Select the tabs you want to keep first.'
+            : othersToClose.length > 0
+              ? null
+              : allSel
+                ? 'Nothing else to close. Unselect some tabs first.'
+                : 'Nothing else to close. Pinned tabs are always kept.';
+          return (
+            <div className="tr-selbar" data-testid="bulk-action-bar">
+              <div className="r1">
+                <button
+                  type="button"
+                  onClick={allSel ? deselectAllTabs : selectAllTabs}
+                  className={`tr-cb cursor-pointer ${allSel ? 'on' : n > 0 ? 'some' : ''}`}
+                  data-testid="select-all-checkbox"
+                  aria-label={allSel ? 'Clear all' : 'Select all'}
+                  title={allSel ? 'Clear all' : 'Select all'}
+                >
+                  {allSel && <Check strokeWidth={3} />}
+                  {n > 0 && !allSel && <Minus strokeWidth={3} />}
+                </button>
+                <span data-testid="selected-count">{n} selected</span>
+                <span className="hint">{n > 0 ? 'Click a tab to unselect it' : 'Click tabs to select them'}</span>
               </div>
-            </button>
-            <span className="text-[11px] font-heading font-semibold text-foreground/80 flex-1">
-              {selectedTabIds.size} selected
-            </span>
-            {selectedTabIds.size > 0 && (
-              <button
-                onClick={deselectAllTabs}
-                className="cursor-pointer flex items-center gap-1 text-[10px] font-heading font-semibold text-muted-foreground hover:text-foreground
-                  transition-colors px-2 py-1 rounded-md hover:bg-[hsl(var(--hover-medium))]"
-                data-testid="clear-selection-btn"
-              >
-                <XIcon size={10} strokeWidth={2} />
-                Clear
-              </button>
-            )}
-            {/* Order: "Close rest" on the left, "Close N" on the right. */}
-            <button
-              onClick={handleCloseOthers}
-              disabled={selectedTabIds.size === 0 || othersToClose.length === 0}
-              className="cursor-pointer shrink-0 whitespace-nowrap flex items-center gap-1 text-[10px] font-heading font-semibold text-destructive hover:text-destructive/80
-                disabled:opacity-40 disabled:cursor-not-allowed transition-colors px-2 py-1 rounded-md bg-destructive/10 hover:bg-destructive/15"
-              data-testid="bulk-close-others-btn"
-              title={selectedTabIds.size === 0
-                ? 'Select the tabs you want to keep first'
-                : `Keep the ${selectedTabIds.size} selected tab${selectedTabIds.size > 1 ? 's' : ''} and close the other ${othersToClose.length} (pinned tabs are kept)`}
-            >
-              <ListX size={11} strokeWidth={2} />
-              Close rest{othersToClose.length > 0 ? ` (${othersToClose.length})` : ''}
-            </button>
-            <button
-              onClick={handleBulkClose}
-              disabled={selectedTabIds.size === 0}
-              className="cursor-pointer shrink-0 whitespace-nowrap flex items-center gap-1 text-[10px] font-heading font-semibold text-destructive hover:text-destructive/80
-                disabled:opacity-40 disabled:cursor-not-allowed transition-colors px-2 py-1 rounded-md bg-destructive/10 hover:bg-destructive/15"
-              data-testid="bulk-close-btn"
-            >
-              <Trash2 size={11} strokeWidth={2} />
-              Close {selectedTabIds.size}
-            </button>
-          </div>
-        )}
+              <div className="r2">
+                <span className="tr-tipwrap">
+                  <button
+                    type="button"
+                    onClick={handleBulkClose}
+                    disabled={n === 0}
+                    className="tr-btn destructive"
+                    data-testid="bulk-close-btn"
+                    aria-describedby={n === 0 ? 'tr-tip-close' : undefined}
+                  >
+                    Close these
+                  </button>
+                  {n === 0 && <span className="tr-tip" id="tr-tip-close" role="tooltip">Select some tabs first.</span>}
+                </span>
+                <span className="tr-tipwrap">
+                  <button
+                    type="button"
+                    onClick={handleCloseOthers}
+                    disabled={!!keepDisabledWhy}
+                    className="tr-btn secondary"
+                    data-testid="bulk-close-others-btn"
+                    aria-describedby={keepDisabledWhy ? 'tr-tip-keep' : undefined}
+                    title={keepDisabledWhy ? undefined : `Keep the ${n} selected tab${n > 1 ? 's' : ''} and close the other ${othersToClose.length} (pinned tabs are kept)`}
+                  >
+                    Keep only these
+                  </button>
+                  {keepDisabledWhy && <span className="tr-tip" id="tr-tip-keep" role="tooltip">{keepDisabledWhy}</span>}
+                </span>
+                <span className="sp" />
+                <button type="button" onClick={toggleSelectMode} className="tr-btn ghost" data-testid="bulk-cancel-btn">
+                  Cancel
+                </button>
+              </div>
+            </div>
+          );
+        })()}
 
         {/* Back button — always visible outside scroll area */}
         {showBackButton && (
@@ -644,7 +660,7 @@ export function Sidebar({ onCollapse }) {
 
         {/* Content */}
         <ScrollArea className="flex-1">
-          <div className="w-full pr-1.5" data-testid="sidebar-scroll-content">
+          <div className="w-full" data-testid="sidebar-scroll-content">
           {activePanel === 'settings' ? (
             <div className="animate-panel-enter"><SettingsPanel settings={settings} onUpdate={updateSetting} onOpenProfiles={() => setActivePanel('profiles')} /></div>
           ) : activePanel === 'heatmap' ? (
@@ -716,6 +732,7 @@ export function Sidebar({ onCollapse }) {
                   </div>
                 );
               })()}
+              <div className="tr-list px-1 pb-2">
               {viewMode === 'window' ? (
                 filteredWindows.map(win => (
                   <WindowGroup
@@ -733,6 +750,7 @@ export function Sidebar({ onCollapse }) {
               ) : (
                 <DomainView allTabs={filteredAllTabs} {...sharedTabProps} />
               )}
+              </div>
               {(filteredAllTabs.length === 0 || (search.query.trim() && search.resultCount === 0)) && (
                 <div className="px-4 py-12 text-center" data-testid="empty-state">
                   <p className="text-[12px] font-body text-muted-foreground">
@@ -753,7 +771,7 @@ export function Sidebar({ onCollapse }) {
           </div>
         </ScrollArea>
 
-        <ProfileSwitcher onOpenSettings={() => setActivePanel('settings')} onOpenHelp={() => setActivePanel('help')} onOpenProfiles={() => setActivePanel('profiles')} allTabs={filteredAllTabs} suspendedCount={tabs.suspendedTabs.size} dupCount={duplicateInfo.count} />
+        <ProfileSwitcher onOpenSettings={() => setActivePanel('settings')} onOpenHelp={() => setActivePanel('help')} onOpenProfiles={() => setActivePanel('profiles')} allTabs={filteredAllTabs} suspendedCount={tabs.suspendedTabs.size} dupCount={duplicateInfo.count} onReopenPaused={handleUnsuspendAll} onClosePaused={handleClosePaused} />
       </div>
     </TooltipProvider>
   );

@@ -1,6 +1,6 @@
 import { memo } from 'react';
 import { getDomain, getFaviconUrl, handleFaviconError, getLetterAvatar } from '@/utils/grouping';
-import { Pin, Volume2, VolumeX, X, Loader2, Copy, GripVertical, Pause, Check, Star } from 'lucide-react';
+import { Pin, Volume2, VolumeX, X, Loader2, Copy, GripVertical, Check, Star } from 'lucide-react';
 import {
   ContextMenu, ContextMenuContent, ContextMenuItem,
   ContextMenuSeparator, ContextMenuSub, ContextMenuSubTrigger,
@@ -40,9 +40,10 @@ function TabItemImpl({
 
   const otherWindows = windows?.filter(w => w.id !== currentWindowId) || [];
 
-  return (
-    <ContextMenu>
-      <ContextMenuTrigger>
+  // The row itself. Paused (Chrome-discarded) rows get an amber "Paused" badge
+  // and a Chrome-style tooltip; clicking still switches to the tab, which makes
+  // Chrome load it again.
+  const row = (
         <div
           data-testid={`tab-item-${tab.id}`}
           draggable
@@ -55,123 +56,109 @@ function TabItemImpl({
             if (isSuspended) onUnsuspend?.(tab.id);
             onSwitch(tab.id);
           }}
-          className={`group flex items-center gap-1.5 cursor-pointer transition-all duration-150 select-none relative
-            ${compact ? 'px-2 py-[3px]' : 'px-2 py-[5px]'}
-            ${isActive
-              ? 'bg-primary/[0.16] text-foreground font-medium'
-              : 'hover:bg-[hsl(var(--hover-subtle))] text-foreground/75'
-            }
-          `}
+          aria-label={isSuspended ? `${tab.title}, paused by Chrome` : undefined}
+          className={`tr-row group ${compact ? 'compact' : ''} ${isActive ? 'active' : ''} ${isSuspended ? 'paused' : ''}`}
         >
 
           {/* Select checkbox or drag handle */}
           {selectMode ? (
-            <div
-              className={`w-3.5 h-3.5 rounded-[3px] border flex items-center justify-center cursor-pointer shrink-0 transition-all duration-150
-                ${isSelected
-                  ? 'bg-primary border-primary'
-                  : 'border-muted-foreground/30 hover:border-muted-foreground/50'
-                }`}
-              data-testid={`select-checkbox-${tab.id}`}
-            >
-              {isSelected && <Check size={10} className="text-primary-foreground" strokeWidth={3} />}
-            </div>
+            <span className={`tr-cb ${isSelected ? 'on' : ''}`} data-testid={`select-checkbox-${tab.id}`}>
+              {isSelected && <Check strokeWidth={3} />}
+            </span>
           ) : (
-            <div className="opacity-0 group-hover:opacity-40 transition-opacity shrink-0 cursor-grab active:cursor-grabbing"
-              data-testid={`drag-handle-${tab.id}`}
-            >
-              <GripVertical size={10} strokeWidth={1.5} />
-            </div>
+            <span className="grip" data-testid={`drag-handle-${tab.id}`}>
+              <GripVertical strokeWidth={2} />
+            </span>
           )}
 
-          {/* Favicon + status indicators — only the icon/title are dimmed when a
-              tab is paused, so the checkbox and close (X) stay fully usable and
-              paused tabs can be selected + closed like any other. */}
-          <div className={`w-4 h-4 shrink-0 flex items-center justify-center relative rounded bg-secondary/50 ${isSuspended ? 'opacity-60' : ''}`}>
-            {isSuspended ? (
-              <Pause size={12} className="text-muted-foreground/40" strokeWidth={1.5} />
-            ) : faviconUrl ? (
+          {/* Favicon — greyed out (not replaced) when the tab is paused */}
+          <span className="tr-fav" style={!faviconUrl && !isLoading ? { background: avatar?.color.bg, color: avatar?.color.fg } : undefined}>
+            {faviconUrl ? (
               // Show the favicon straight away; only fall back to a spinner while
-              // loading if we have no icon at all. Hiding a known icon behind a
-              // spinner made every loading tab look like its favicon was slow.
-              <img src={faviconUrl} alt="" className="w-4 h-4 rounded-[3px]" decoding="async" data-tab-url={tab.url} data-chrome-favicon={tab.favIconUrl || ''} onError={handleFaviconError} />
+              // loading if we have no icon at all.
+              <img src={faviconUrl} alt="" decoding="async" data-tab-url={tab.url} data-chrome-favicon={tab.favIconUrl || ''} onError={handleFaviconError} />
             ) : isLoading ? (
-              <Loader2 size={12} className="animate-spin text-primary" strokeWidth={1.5} />
+              <Loader2 size={14} className="animate-spin text-primary" strokeWidth={2} />
             ) : (
-              <div className="w-4 h-4 rounded-[3px] flex items-center justify-center text-[11px] font-bold"
-                style={{ background: avatar?.color.bg, color: avatar?.color.fg }}
-              >{avatar?.letter}</div>
+              avatar?.letter
             )}
-          </div>
+          </span>
 
           {/* Title + URL */}
-          <div className={`flex-1 min-w-0 ${isSuspended ? 'opacity-60' : ''}`}>
-            <div className={`font-body leading-tight truncate ${compact ? 'text-[11px]' : 'text-[11.5px]'}`}>
+          <span className="txt">
+            <div className="tt">
               {highlightText ? highlightText(tab.title) : tab.title}
             </div>
             {showUrls && !compact && (
-              <div className="text-[10px] text-muted-foreground/60 truncate leading-tight mt-0.5">
+              <div className="dm">
                 {highlightText ? highlightText(domain) : domain}
               </div>
             )}
-          </div>
+          </span>
 
-          {/* Right-side action rail — intentionally minimal.
-              Pin: reserved 16px slot (icon only when pinned).
-              Mute: inline only for audible / muted tabs.
-              Close: absolute far-right, hover-only.
-              Favorite star is NOT shown on individual rows — favorited tabs
-              are surfaced in the Favorites box at the top of the sidebar, and
-              the right-click menu handles add / remove. This keeps every row
-              visually quiet. */}
-          <div className="flex items-center gap-0 shrink-0 relative pr-[18px]">
-            {/* Pin slot */}
-            <div className="w-[16px] h-[16px] flex items-center justify-center">
-              {isPinned && (
-                <Tooltip>
-                  <TooltipTrigger asChild>
-                    <button
-                      className="cursor-pointer w-full h-full rounded-[3px] hover:bg-tp-pinned/20 transition-colors active:scale-90 text-tp-pinned flex items-center justify-center"
-                      onClick={(e) => { e.stopPropagation(); e.preventDefault(); onPin(tab.id); }}
-                      data-testid={`pin-badge-${tab.id}`}
-                    >
-                      <Pin size={11} strokeWidth={2} />
-                    </button>
-                  </TooltipTrigger>
-                  <TooltipContent side="top" className="text-[10px]">Click to unpin</TooltipContent>
-                </Tooltip>
-              )}
-            </div>
-            {/* Mute — inline only when the tab is audible/muted */}
-            {(isAudible || isMuted) && (
-              <div className="w-[16px] h-[16px] flex items-center justify-center">
-                <Tooltip>
-                  <TooltipTrigger asChild>
-                    <button
-                      data-testid={`tab-mute-${tab.id}`}
-                      onClick={(e) => { e.stopPropagation(); onMute(tab.id); }}
-                      className={`cursor-pointer w-full h-full rounded-[3px] transition-all duration-150 hover:bg-[hsl(var(--hover-medium))] flex items-center justify-center
-                        ${isAudible ? 'text-tp-audible' : 'text-muted-foreground/60'}`}
-                    >
-                      {isMuted ? <VolumeX size={11} strokeWidth={1.5} /> : <Volume2 size={11} strokeWidth={1.5} />}
-                    </button>
-                  </TooltipTrigger>
-                  <TooltipContent side="top" className="text-[10px]">{isMuted ? 'Unmute tab' : 'Mute tab'}</TooltipContent>
-                </Tooltip>
-              </div>
+          {/* Fixed right column: pin / mute, then the Paused badge, then a
+              reserved slot for the hover ✕ — so badges line up on every row and
+              nothing shifts when the ✕ appears. */}
+          <span className="rcol">
+            {isPinned && (
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <button
+                    className="tr-mini text-tp-pinned"
+                    onClick={(e) => { e.stopPropagation(); e.preventDefault(); onPin(tab.id); }}
+                    data-testid={`pin-badge-${tab.id}`}
+                  >
+                    <Pin size={11} strokeWidth={2} />
+                  </button>
+                </TooltipTrigger>
+                <TooltipContent side="top">Click to unpin</TooltipContent>
+              </Tooltip>
             )}
-            {/* Close — absolute far-right, hover-only */}
-            <button
-              data-testid={`tab-close-${tab.id}`}
-              aria-label="Close tab"
-              onClick={(e) => { e.stopPropagation(); onClose(tab.id); }}
-              className="absolute right-0 top-1/2 -translate-y-1/2 cursor-pointer w-[16px] h-[16px] rounded-[3px] text-muted-foreground/40 hover:text-destructive hover:bg-destructive/10
-                opacity-0 group-hover:opacity-100 transition-all duration-150 flex items-center justify-center"
-            >
-              <X size={11} strokeWidth={1.5} />
-            </button>
-          </div>
+            {(isAudible || isMuted) && (
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <button
+                    data-testid={`tab-mute-${tab.id}`}
+                    onClick={(e) => { e.stopPropagation(); onMute(tab.id); }}
+                    className={`tr-mini ${isAudible ? 'text-tp-audible' : ''}`}
+                    style={isAudible ? undefined : { color: 'var(--ax-icon-2)' }}
+                  >
+                    {isMuted ? <VolumeX size={11} strokeWidth={1.5} /> : <Volume2 size={11} strokeWidth={1.5} />}
+                  </button>
+                </TooltipTrigger>
+                <TooltipContent side="top">{isMuted ? 'Unmute tab' : 'Mute tab'}</TooltipContent>
+              </Tooltip>
+            )}
+            {isSuspended && <span className="tr-badge" data-testid={`paused-badge-${tab.id}`}>Paused</span>}
+            <span className="xslot">
+              {/* Close — hover-only; hidden while selecting so a stray click can't close */}
+              {!selectMode && (
+                <button
+                  data-testid={`tab-close-${tab.id}`}
+                  aria-label="Close tab"
+                  onClick={(e) => { e.stopPropagation(); onClose(tab.id); }}
+                  className="x"
+                >
+                  <X strokeWidth={2} />
+                </button>
+              )}
+            </span>
+          </span>
         </div>
+  );
+
+  return (
+    <ContextMenu>
+      <ContextMenuTrigger>
+        {isSuspended ? (
+          <Tooltip>
+            <TooltipTrigger asChild>{row}</TooltipTrigger>
+            {/* Below the row, aligned to the badge, so it never covers the row it explains */}
+            <TooltipContent side="bottom" align="end" alignOffset={8} data-testid={`paused-tip-${tab.id}`}>
+              Paused by Chrome to save memory. Click to reopen.
+            </TooltipContent>
+          </Tooltip>
+        ) : row}
       </ContextMenuTrigger>
 
       <ContextMenuContent className="w-52 font-body text-xs" data-testid={`tab-context-menu-${tab.id}`}>

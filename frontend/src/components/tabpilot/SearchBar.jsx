@@ -62,12 +62,8 @@ export function SearchBar({ query, setQuery, resultCount, clearSearch, inputRef:
   const hasSuggestions = suggestions && suggestions.length > 0 && showSuggestions && query.length > 0;
 
   return (
-    <div className="relative" ref={wrapperRef} data-testid="search-bar">
-      <Search
-        className="absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground/50"
-        size={13}
-        strokeWidth={1.5}
-      />
+    <div className="tr-search" ref={wrapperRef} data-testid="search-bar">
+      <Search size={13} strokeWidth={1.5} className="shrink-0" />
       <input
         ref={ref}
         data-testid="search-input"
@@ -76,25 +72,29 @@ export function SearchBar({ query, setQuery, resultCount, clearSearch, inputRef:
         onChange={(e) => { setQuery(e.target.value); setShowSuggestions(true); setSelectedIdx(-1); }}
         onFocus={() => setShowSuggestions(true)}
         onKeyDown={handleKeyDown}
-        placeholder={`Search tabs... (${SHORTCUT_HINT})`}
-        className="w-full h-8 pl-7 pr-10 text-[11px] bg-input/60 rounded-md
-          border border-border/50 focus:border-primary/40 focus:ring-1 focus:ring-primary/20 focus:outline-none
-          placeholder:text-muted-foreground/40 text-foreground font-body"
+        placeholder="Search tabs..."
+        aria-label={`Search tabs (${SHORTCUT_HINT})`}
       />
-      <div className="absolute right-2 top-1/2 -translate-y-1/2 flex items-center gap-1">
-        {query && (
-          <>
-            <span className="text-[11px] text-muted-foreground/50 font-mono">{resultCount}</span>
-            <button
-              data-testid="search-clear-btn"
-              onClick={() => { clearSearch(); setShowSuggestions(false); }}
-              className="p-0.5 rounded hover:bg-[hsl(var(--hover-medium))] text-muted-foreground hover:text-foreground transition-colors"
-            >
-              <X size={11} strokeWidth={1.5} />
-            </button>
-          </>
-        )}
-      </div>
+      {query ? (
+        <div className="flex items-center gap-1 shrink-0">
+          <span className="text-[11px] tabular-nums" style={{ color: 'var(--ax-text-2)' }}>{resultCount}</span>
+          <button
+            data-testid="search-clear-btn"
+            aria-label="Clear search"
+            onClick={() => { clearSearch(); setShowSuggestions(false); }}
+            className="tr-mini"
+            style={{ color: 'var(--ax-icon-2)' }}
+          >
+            <X size={11} strokeWidth={1.5} />
+          </button>
+        </div>
+      ) : (
+        // Both shortcuts work on every OS, so show both as key chips.
+        <span className="flex items-center gap-1 shrink-0" aria-hidden="true">
+          <span className="tr-kbd">⌘K</span>
+          <span className="tr-kbd">Ctrl+K</span>
+        </span>
+      )}
 
       {hasSuggestions && (
         <div
