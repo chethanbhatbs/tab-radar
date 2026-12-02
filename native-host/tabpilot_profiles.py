@@ -151,6 +151,41 @@ def switch_profile(profile_directory, open_url=None):
         return {'error': f'Failed to launch Chrome: {e}'}
 
 
+def detect_profile_by_token(extension_id, token):
+    """Find the one profile whose copy of this extension's storage holds `token`.
+
+    The extension saves a random token in its own local storage; Chrome writes
+    that storage to <profile>/Local Extension Settings/<extension id>/. Only the
+    profile the extension is running in can contain the token, so a unique hit
+    is a certain answer. Returns None when there is no single match.
+    """
+    if not extension_id or not token:
+        return None
+    if not re.fullmatch(r'[a-p]{32}', extension_id) or not re.fullmatch(r'[A-Za-z0-9-]{16,64}', token):
+        return None
+    local_state_path = get_local_state_path()
+    if not local_state_path or not os.path.exists(local_state_path):
+        return None
+    chrome_dir = os.path.dirname(local_state_path)
+    needle = token.encode()
+    matches = []
+    for dir_name in get_profile_dirs():
+        store = os.path.join(chrome_dir, dir_name, 'Local Extension Settings', extension_id)
+        if not os.path.isdir(store):
+            continue
+        for name in os.listdir(store):
+            if not (name.endswith('.log') or name.endswith('.ldb')):
+                continue
+            try:
+                with open(os.path.join(store, name), 'rb') as fh:
+                    if needle in fh.read():
+                        matches.append(dir_name)
+                        break
+            except Exception:
+                pass
+    return matches[0] if len(matches) == 1 else None
+
+
 def detect_current_profile(extension_id=None):
     """Detect which Chrome profile this extension is running in."""
     local_state_path = get_local_state_path()
@@ -284,8 +319,12 @@ def main():
             response = switch_profile(profile_dir, open_url)
     elif action == 'detect-profile':
         ext_id = message.get('extensionId')
-        profile_dir = detect_current_profile(ext_id)
-        response = {'profileDirectory': profile_dir}
+        token = message.get('token')
+        if token:
+            # Certain answer or nothing; never fall back to a guess.
+            response = {'profileDirectory': detect_profile_by_token(ext_id, token), 'method': 'token'}
+        else:
+            response = {'profileDirectory': detect_current_profile(ext_id)}
     elif action == 'create-profile':
         response = create_new_profile()
     else:

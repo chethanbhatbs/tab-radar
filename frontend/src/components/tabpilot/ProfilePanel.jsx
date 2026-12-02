@@ -3,7 +3,7 @@ import { Users, ArrowRightLeft, AlertTriangle, RefreshCw, Check, ShieldCheck, Co
 import { toast } from 'sonner';
 import {
   isExtensionContext, chromeNativeHostPing, chromeGetProfiles, chromeSwitchProfile,
-  chromeStorageGet, chromeStorageSet, chromeCreateProfile,
+  chromeStorageGet, chromeStorageSet, chromeCreateProfile, chromeDetectProfile,
   chromeHasNativePermission, chromeRequestNativePermission,
 } from '@/utils/chromeAdapter';
 
@@ -72,12 +72,20 @@ export function ProfilePanel() {
       toast.error(result?.error || 'Failed to load profiles');
     }
 
-    // Use verified cached profile — NEVER auto-detect
+    // Use the saved profile; else detect it with the storage token (a certain
+    // match or nothing); else fall back to asking "Which profile is this?".
     const data = await chromeStorageGet(['tabpilot_my_profile', 'tabpilot_profile_verified', 'tabpilot_hidden_profiles']);
+    const known = new Set((result?.profiles || []).map(p => p.directory));
     if (data?.tabpilot_my_profile && data?.tabpilot_profile_verified) {
       setCurrentProfile(data.tabpilot_my_profile);
     } else if (result?.profiles?.length === 1) {
       setCurrentProfile(result.profiles[0].directory);
+    } else {
+      const detected = await chromeDetectProfile();
+      if (detected && known.has(detected)) {
+        setCurrentProfile(detected);
+        chromeStorageSet({ tabpilot_my_profile: detected, tabpilot_profile_verified: true });
+      }
     }
     setHiddenProfiles(data?.tabpilot_hidden_profiles || []);
     setLoading(false);

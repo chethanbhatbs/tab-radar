@@ -495,9 +495,21 @@ export async function chromeSwitchProfile(profileDirectory, openUrl) {
   return await sendNativeMessage(msg);
 }
 
+// Ask the helper which profile we are in. We keep a random token in our own
+// local storage; the helper looks for it in each profile's copy of that storage,
+// so only the profile we run in can match. Returns a directory or null.
 export async function chromeDetectProfile() {
+  if (!IS_EXTENSION) return null;
   const extensionId = chrome?.runtime?.id || '';
-  return await sendNativeMessage({ action: 'detect-profile', extensionId });
+  let { tabpilot_profile_token: token } = await chrome.storage.local.get('tabpilot_profile_token');
+  if (!token) {
+    token = `trp-${crypto.randomUUID()}`;
+    await chrome.storage.local.set({ tabpilot_profile_token: token });
+    // Give Chrome a moment to write the new value to disk.
+    await new Promise(r => setTimeout(r, 1500));
+  }
+  const res = await sendNativeMessage({ action: 'detect-profile', extensionId, token });
+  return res?.method === 'token' ? (res.profileDirectory || null) : null;
 }
 
 export async function chromeCreateProfile() {
