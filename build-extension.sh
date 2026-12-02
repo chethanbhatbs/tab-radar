@@ -43,9 +43,10 @@ cp "$FRONTEND/build/asset-manifest.json" "$EXT_SIDEPANEL/asset-manifest.json"
 
 cat > "$EXT_SIDEPANEL/index.html" << HTMLEOF
 <!doctype html>
-<html lang="en" class="dark">
+<html lang="en">
 <head>
   <meta charset="utf-8"/>
+  <meta name="color-scheme" content="light dark"/>
   <meta name="viewport" content="width=device-width,initial-scale=1"/>
   <title>Tab Radar</title>
   <link href="./static/css/${CSS_FILE}" rel="stylesheet"/>

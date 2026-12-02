@@ -2,9 +2,9 @@ import { useRef, useEffect, useState } from 'react';
 import { Search, X, Globe } from 'lucide-react';
 import { FaviconWithFallback } from './FaviconWithFallback';
 
-// Both shortcuts work on every OS (the handler accepts Ctrl and ⌘), so show both
-// in the placeholder rather than guessing the platform.
-const SHORTCUT_HINT = '⌘K / Ctrl+K';
+// The handler accepts both ⌘ and Ctrl; show the one this platform uses.
+const IS_MAC = /mac/i.test(navigator.userAgentData?.platform || navigator.platform || '');
+const SHORTCUT_HINT = IS_MAC ? '⌘K' : 'Ctrl K';
 
 export function SearchBar({ query, setQuery, resultCount, clearSearch, inputRef: externalRef, suggestions, onSwitchTab }) {
   const internalRef = useRef(null);
@@ -19,7 +19,8 @@ export function SearchBar({ query, setQuery, resultCount, clearSearch, inputRef:
         e.preventDefault();
         ref.current?.focus();
       }
-      if (e.key === 'Escape' && query) {
+      // Esc inside an open popover (the More menu) only closes that popover.
+      if (e.key === 'Escape' && query && !e.target.closest?.('[popover]')) {
         clearSearch();
         ref.current?.blur();
         setShowSuggestions(false);
@@ -63,7 +64,7 @@ export function SearchBar({ query, setQuery, resultCount, clearSearch, inputRef:
 
   return (
     <div className="tr-search" ref={wrapperRef} data-testid="search-bar">
-      <Search size={13} strokeWidth={1.5} className="shrink-0" />
+      <Search aria-hidden="true" strokeWidth={1.75} className="tr-search-ic" />
       <input
         ref={ref}
         data-testid="search-input"
@@ -72,28 +73,27 @@ export function SearchBar({ query, setQuery, resultCount, clearSearch, inputRef:
         onChange={(e) => { setQuery(e.target.value); setShowSuggestions(true); setSelectedIdx(-1); }}
         onFocus={() => setShowSuggestions(true)}
         onKeyDown={handleKeyDown}
-        placeholder="Search tabs..."
-        aria-label={`Search tabs (${SHORTCUT_HINT})`}
+        placeholder="Search tabs"
+        aria-label="Search tabs"
+        aria-keyshortcuts={IS_MAC ? 'Meta+K' : 'Control+K'}
       />
       {query ? (
         <div className="flex items-center gap-1 shrink-0">
-          <span className="text-[11px] tabular-nums" style={{ color: 'var(--ax-text-2)' }}>{resultCount}</span>
+          <span className="tr-count">{resultCount}</span>
           <button
+            type="button"
             data-testid="search-clear-btn"
             aria-label="Clear search"
+            {...{ interestfor: 'tr-tip-clear' }}
             onClick={() => { clearSearch(); setShowSuggestions(false); }}
             className="tr-mini"
-            style={{ color: 'var(--ax-icon-2)' }}
           >
-            <X size={11} strokeWidth={1.5} />
+            <X aria-hidden="true" strokeWidth={2} />
           </button>
+          <div id="tr-tip-clear" popover="hint" className="tr-hint" aria-hidden="true">Clear search</div>
         </div>
       ) : (
-        // Both shortcuts work on every OS, so show both as key chips.
-        <span className="flex items-center gap-1 shrink-0" aria-hidden="true">
-          <span className="tr-kbd">⌘K</span>
-          <span className="tr-kbd">Ctrl+K</span>
-        </span>
+        <kbd className="tr-kbd" aria-hidden="true">{SHORTCUT_HINT}</kbd>
       )}
 
       {hasSuggestions && (

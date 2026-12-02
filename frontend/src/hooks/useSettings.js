@@ -5,7 +5,7 @@ import { setSmartDuplicateMatching } from '@/utils/grouping';
 const STORAGE_KEY = 'tabpilot_settings';
 
 const DEFAULT_SETTINGS = {
-  theme: 'light',
+  theme: 'system',
   accentColor: 'blue',
   defaultView: 'window',
   showFavicons: true,
@@ -83,9 +83,13 @@ export function useSettings() {
     setSmartDuplicateMatching(settings.smartDuplicateMatching);
   }, [settings.smartDuplicateMatching]);
 
-  // Apply theme (light/dark)
+  // Apply theme. Colours come from light-dark() tokens, so color-scheme decides:
+  // :root is "light dark" (follows the system) unless data-theme forces one.
+  // The .dark class is kept in sync for the older Tailwind dark: styles.
   useEffect(() => {
     const root = document.documentElement;
+    if (settings.theme === 'light' || settings.theme === 'dark') root.dataset.theme = settings.theme;
+    else delete root.dataset.theme;
     if (settings.theme === 'dark') {
       root.classList.add('dark');
     } else if (settings.theme === 'light') {

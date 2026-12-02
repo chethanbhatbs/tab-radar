@@ -1,7 +1,6 @@
 import { useState, useRef, useCallback, useEffect, useMemo } from 'react';
-import { ArrowLeft, Timer, Check, Minus, Star, Flame, SlidersHorizontal, Pause, Play, VolumeX, Volume2, ClipboardCheck } from 'lucide-react';
-import { TooltipProvider, Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, DropdownMenuSeparator, DropdownMenuLabel } from '@/components/ui/dropdown-menu';
+import { ArrowLeft, Timer, Check, Minus, Star, Flame, Focus, Pause, Play, VolumeX, Volume2, CopyMinus, PanelLeftClose } from 'lucide-react';
+import { TooltipProvider } from '@/components/ui/tooltip';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { SearchBar } from './SearchBar';
 import { QuickActions } from './QuickActions';
@@ -9,7 +8,7 @@ import { WindowGroup } from './WindowGroup';
 import { DomainView } from './DomainView';
 import { DuplicatePanel } from './DuplicatePanel';
 import { findDuplicates } from '@/utils/grouping';
-import { TabItem } from './TabItem';
+import { TabItem, RowHints } from './TabItem';
 import { SettingsPanel } from './SettingsPanel';
 import { HeatmapPanel } from './HeatmapPanel';
 import { FocusMode, getPersistedFocus } from './FocusMode';
@@ -285,22 +284,12 @@ export function Sidebar({ onCollapse }) {
     else toast.info('No duplicates found');
   }, [tabs]);
 
-  const handleToggleGrouping = useCallback(() => {
+  // Toolbar "Group by site" toggle. In another panel the button shows unpressed,
+  // so a click there means "show the list by site"; in the list it flips.
+  const handleToggleView = useCallback(() => {
+    if (activePanel) { setActivePanel(null); setViewMode('domain'); return; }
     setViewMode(prev => prev === 'window' ? 'domain' : 'window');
-    if (activePanel === 'heatmap' || activePanel === 'focus') setActivePanel(null);
   }, [activePanel]);
-
-  // Segmented "By window | By site" control: sets the view instead of flipping it.
-  // Same side effect as the old toggle — leaves heatmap / focus for the list.
-  const handleSetViewMode = useCallback((mode) => {
-    setViewMode(mode);
-    if (activePanel === 'heatmap' || activePanel === 'focus') setActivePanel(null);
-  }, [activePanel]);
-
-  const handleToggleHeatmap = useCallback(() => {
-    setActivePanel(prev => prev === 'heatmap' ? null : 'heatmap');
-    setViewMode('window');
-  }, []);
 
   const handleToggleFocus = useCallback(() => {
     setActivePanel(prev => prev === 'focus' ? null : 'focus');
@@ -354,22 +343,11 @@ export function Sidebar({ onCollapse }) {
     toast.success(`Kept open: ${tab?.title?.slice(0, 35) || 'Tab'}`, { duration: 1500 });
   }, [tabs]);
 
-  const quickActionHandlers = {
-    onNewTab: () => withConfirm('Open a new tab?', tabs.createNewTab),
-    onNewWindow: () => withConfirm('Open a new window?', tabs.createNewWindow),
-    onCloseDuplicates: handleCloseDuplicates,
-    onMuteAll: () => { tabs.muteAll(); toast.success('All tabs muted'); },
-    onUnmuteAll: handleUnmuteAll,
-    onToggleGrouping: handleToggleGrouping,
-    onSetViewMode: handleSetViewMode,
-    onToggleHeatmap: handleToggleHeatmap,
-    onToggleFocus: handleToggleFocus,
-    onSuspendBackground: handleSuspendBackground,
-    onUnsuspendAll: handleUnsuspendAll,
-  };
-
   useEffect(() => {
     const handler = (e) => {
+      // Keys inside the toolbar or the More menu belong to them (focusgroup arrow
+      // keys, Enter on a menu item); never also move or open the tab selection.
+      if (e.target.closest?.('[focusgroup], [popover]')) return;
       // Cmd+K (mac) / Ctrl+K (win/linux) opens the command palette — the
       // Spotlight-style quick switcher advertised on the landing page. This is a
       // visible overlay (unambiguous feedback), unlike silently focusing the
@@ -430,21 +408,23 @@ export function Sidebar({ onCollapse }) {
     onSelectAllInWindow: selectAllInWindow,
   };
 
-  // Advanced / secondary features — consolidated into a single header menu so the
-  // common path (search + tabs) stays uncluttered. Nothing removed, just demoted.
-  // Single overflow menu — replaces the old separate toolbar "More" + header
-  // "Advanced" menus. Sectioned so views and bulk actions stay distinct.
-  const advancedItems = [
-    { type: 'label', text: 'Views' },
+  // Everything that is not search, view switch or select lives in the toolbar's
+  // single "More actions" menu. New tab / new window are gone: Chrome has them.
+  const menuItems = [
+    { id: 'focus', icon: Focus, label: 'Focus mode', onClick: handleToggleFocus },
     { id: 'heatmap', icon: Flame, label: 'Activity', onClick: () => setActivePanel(prev => prev === 'heatmap' ? null : 'heatmap') },
-    { id: 'autoclose', icon: Timer, label: 'Auto-Close', onClick: () => setActivePanel('autoclose') },
-    { id: 'sep1' },
-    { type: 'label', text: 'Tab actions' },
-    { id: 'suspend', icon: Pause, label: 'Suspend background tabs', onClick: quickActionHandlers.onSuspendBackground },
-    { id: 'resume', icon: Play, label: 'Resume all', onClick: quickActionHandlers.onUnsuspendAll },
-    { id: 'mute', icon: VolumeX, label: 'Mute all', onClick: quickActionHandlers.onMuteAll },
-    { id: 'unmute', icon: Volume2, label: 'Unmute all', onClick: quickActionHandlers.onUnmuteAll },
-    { id: 'dupes', icon: ClipboardCheck, label: 'Close duplicates', onClick: quickActionHandlers.onCloseDuplicates },
+    { id: 'autoclose', icon: Timer, label: 'Auto-close', onClick: () => setActivePanel('autoclose') },
+    { id: 'sep1', sep: true },
+    { id: 'suspend', icon: Pause, label: 'Suspend background tabs', onClick: handleSuspendBackground },
+    { id: 'resume', icon: Play, label: 'Resume paused tabs', onClick: handleUnsuspendAll },
+    { id: 'mute', icon: VolumeX, label: 'Mute all', onClick: () => { tabs.muteAll(); toast.success('All tabs muted'); } },
+    { id: 'unmute', icon: Volume2, label: 'Unmute all', onClick: handleUnmuteAll },
+    { id: 'dupes', icon: CopyMinus, label: 'Close duplicates', onClick: handleCloseDuplicates },
+    // Web preview only: the Chrome side panel has no collapse API.
+    ...(onCollapse && !isExtensionContext() ? [
+      { id: 'sep2', sep: true },
+      { id: 'collapse', icon: PanelLeftClose, label: 'Collapse sidebar', onClick: () => onCollapse() },
+    ] : []),
   ];
 
   const showBackButton = ['settings', 'heatmap', 'help', 'autoclose', 'profiles'].includes(activePanel);
@@ -505,79 +485,21 @@ export function Sidebar({ onCollapse }) {
           </div>
         )}
 
-        {/* Header */}
-        <div className="tr-hdr sticky top-0 z-10" data-testid="sidebar-header">
-          {/* Row 1: title + panel buttons */}
-          <div className="tr-brand">
-            {/* Wordmark only — the plane mark lives on the Chrome toolbar icon, no need
-                to duplicate it inside the panel. Two-tone matches the landing page. */}
-            <span className="tr-wm shrink-0" data-testid="brand-lockup">
-              <span>Tab</span>{' '}
-              <span className="tr-wm-accent">Radar</span>
-            </span>
-            {/* More menu — genuinely secondary panels (Settings lives bottom-right) */}
-            <DropdownMenu>
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <DropdownMenuTrigger asChild>
-                    <button
-                      data-testid="advanced-menu-btn"
-                      aria-label="Advanced menu"
-                      className={`tr-btn ghost icon ${['heatmap', 'autoclose', 'help'].includes(activePanel) ? 'on' : ''}`}
-                    >
-                      <SlidersHorizontal strokeWidth={2} />
-                    </button>
-                  </DropdownMenuTrigger>
-                </TooltipTrigger>
-                <TooltipContent side="bottom" className="text-[10px] font-body">Advanced</TooltipContent>
-              </Tooltip>
-              <DropdownMenuContent align="end" className="w-44 font-body">
-                {advancedItems.map((item, i) => {
-                  if (item.type === 'label') {
-                    return <DropdownMenuLabel key={`l${i}`} className="text-[10px] text-muted-foreground/60 font-normal uppercase tracking-wider">{item.text}</DropdownMenuLabel>;
-                  }
-                  if (item.id?.startsWith('sep')) {
-                    return <DropdownMenuSeparator key={item.id} />;
-                  }
-                  const Icon = item.icon;
-                  return (
-                    <DropdownMenuItem key={item.id} onClick={item.onClick} data-testid={`advanced-${item.id}`} className="text-xs gap-2 cursor-pointer">
-                      <Icon size={13} strokeWidth={1.5} /> {item.label}
-                    </DropdownMenuItem>
-                  );
-                })}
-              </DropdownMenuContent>
-            </DropdownMenu>
-            {/* Collapse — only in web preview mode (sidePanel has no collapse API) */}
-            {onCollapse && !isExtensionContext() && (
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <button
-                    data-testid="collapse-sidebar-btn"
-                    aria-label="Collapse sidebar"
-                    onClick={() => onCollapse()}
-                    className="tr-btn ghost icon"
-                  >
-                    <ArrowLeft strokeWidth={2} />
-                  </button>
-                </TooltipTrigger>
-                <TooltipContent side="bottom" className="text-[10px] font-body">Collapse sidebar</TooltipContent>
-              </Tooltip>
-            )}
-          </div>
-          {/* Row 2: full-width search bar */}
+        {/* Header: one row, search plus at most three icon buttons */}
+        <div className="tr-hdr" data-testid="sidebar-header">
           <SearchBar
             query={search.query} setQuery={search.setQuery}
             resultCount={search.resultCount} clearSearch={search.clearSearch}
             inputRef={searchInputRef} suggestions={search.suggestions}
             onSwitchTab={handleSwitchTab}
           />
-          {/* Only show toolbar when viewing tabs (no active panel or heatmap/focus which are tab-related) */}
-          {(!activePanel || activePanel === 'heatmap' || activePanel === 'focus') && (
-            <QuickActions handlers={quickActionHandlers} viewMode={viewMode} activePanel={activePanel}
-              selectMode={selectMode} onToggleSelectMode={toggleSelectMode} />
-          )}
+          <QuickActions
+            viewMode={viewMode} onToggleView={handleToggleView} inListView={!activePanel}
+            selectMode={selectMode} onToggleSelectMode={toggleSelectMode} showSelect={!activePanel}
+            menuItems={menuItems}
+          />
         </div>
+        <RowHints />
 
         {/* Bulk action bar: checkbox (select all / clear) + count + hint, then
             Close these · Keep only these · Cancel. A greyed-out button explains
