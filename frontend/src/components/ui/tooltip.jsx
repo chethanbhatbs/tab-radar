@@ -9,14 +9,18 @@ const Tooltip = TooltipPrimitive.Root
 
 const TooltipTrigger = TooltipPrimitive.Trigger
 
-const TooltipContent = React.forwardRef(({ className, sideOffset = 4, ...props }, ref) => (
+const TooltipContent = React.forwardRef(({ className, sideOffset = 7, ...props }, ref) => (
   <TooltipPrimitive.Portal>
     <TooltipPrimitive.Content
       ref={ref}
       sideOffset={sideOffset}
+      // Chrome-native tooltip look (12px, light card + 1px border + soft
+      // shadow, dark card in dark mode, small arrow). `!text-[12px]` wins over
+      // the older per-call text-[10px] overrides.
       className={cn(
-        "z-50 overflow-hidden rounded-md bg-primary px-3 py-1.5 text-xs text-primary-foreground animate-in fade-in-0 zoom-in-95 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95 data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 origin-[--radix-tooltip-content-transform-origin]",
-        className
+        "tr-tip relative animate-in fade-in-0 data-[state=closed]:animate-out data-[state=closed]:fade-out-0",
+        className,
+        "!text-[11px] !font-normal"
       )}
       {...props} />
   </TooltipPrimitive.Portal>

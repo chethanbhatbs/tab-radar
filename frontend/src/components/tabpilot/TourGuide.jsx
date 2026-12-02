@@ -19,7 +19,7 @@ const STEPS = [
     iconBg: 'bg-violet-50 dark:bg-violet-500/10',
     selector: '[data-testid="quick-actions"]',
     title: 'The toolbar',
-    description: 'New tab · group by Site · Focus mode · multi-Select. Right-click any tab for pin, mute, move and more.',
+    description: 'Group by site, select several tabs, and the ⋮ menu for Focus mode and bulk actions. Right-click any tab for pin, mute, move and more.',
   },
   {
     icon: Settings,
@@ -47,13 +47,16 @@ export function TourGuide({ onComplete }) {
   useEffect(() => {
     const root = document.documentElement;
     const wasDark = root.classList.contains('dark');
+    const prevTheme = root.dataset.theme;
     if (wasDark) root.classList.remove('dark');
+    root.dataset.theme = 'light';
     return () => {
+      if (prevTheme) root.dataset.theme = prevTheme; else delete root.dataset.theme;
       // Restore dark class only if the user's setting is still dark
       // (they may have changed it during the tour via settings)
       try {
         const stored = JSON.parse(localStorage.getItem('tabpilot_settings') || '{}');
-        if (stored.theme === 'dark') root.classList.add('dark');
+        if (stored.theme === 'dark' || (stored.theme !== 'light' && matchMedia('(prefers-color-scheme: dark)').matches)) root.classList.add('dark');
       } catch { /* ignore */ }
     };
   }, []);

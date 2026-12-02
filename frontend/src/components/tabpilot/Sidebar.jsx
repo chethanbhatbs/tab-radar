@@ -1,7 +1,6 @@
 import { useState, useRef, useCallback, useEffect, useMemo } from 'react';
-import { ArrowLeft, Timer, X as XIcon, Check, Minus, Trash2, Star, Flame, SlidersHorizontal, Pause, Play, VolumeX, Volume2, ClipboardCheck } from 'lucide-react';
-import { TooltipProvider, Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, DropdownMenuSeparator, DropdownMenuLabel } from '@/components/ui/dropdown-menu';
+import { ArrowLeft, Timer, Star, Flame, Focus, Pause, Play, VolumeX, Volume2, CopyMinus, PanelLeftClose, CirclePause, Trash2, ListFilter, X } from 'lucide-react';
+import { TooltipProvider } from '@/components/ui/tooltip';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { SearchBar } from './SearchBar';
 import { QuickActions } from './QuickActions';
@@ -9,7 +8,7 @@ import { WindowGroup } from './WindowGroup';
 import { DomainView } from './DomainView';
 import { DuplicatePanel } from './DuplicatePanel';
 import { findDuplicates } from '@/utils/grouping';
-import { TabItem } from './TabItem';
+import { TabItem, RowHints } from './TabItem';
 import { SettingsPanel } from './SettingsPanel';
 import { HeatmapPanel } from './HeatmapPanel';
 import { FocusMode, getPersistedFocus } from './FocusMode';
@@ -17,8 +16,7 @@ import { HelpPanel } from './HelpPanel';
 import { CommandPalette } from './CommandPalette';
 import { AutoClosePanel } from './AutoClosePanel';
 import { ProfilePanel } from './ProfilePanel';
-import { ProfileSwitcher } from './ProfileSwitcher';
-import { StatsBar } from './StatsBar';
+import { ProfileSwitcher, FooterStats } from './ProfileSwitcher';
 import { TourGuide, shouldShowTour } from './TourGuide';
 import { isExtensionContext } from '@/utils/chromeAdapter';
 import { useMockTabs } from '@/hooks/useMockTabs';
@@ -27,6 +25,7 @@ import { useSearch } from '@/hooks/useSearch';
 import { useSettings } from '@/hooks/useSettings';
 import { useFavorites } from '@/hooks/useFavorites';
 import { toast } from 'sonner';
+import { withListTransition } from '@/utils/listTransition';
 
 // Adaptive hook: both always called (React rules of hooks), Chrome one used in extension context
 function useTabsAdapter() {
@@ -41,10 +40,13 @@ export function Sidebar({ onCollapse }) {
   const { settings, updateSetting } = useSettings();
   const { favorites, toggleFavorite, isFavorite } = useFavorites();
   const searchInputRef = useRef(null);
+  // The tab list (both views): scope of the close / undo view transitions and of
+  // keyboard row navigation.
+  const listRef = useRef(null);
+  const animateList = useCallback((update) => withListTransition(listRef.current, update), []);
 
   const [activePanel, setActivePanel] = useState(null);
   const [viewMode, setViewMode] = useState('window');
-  const [selectedTabIdx, setSelectedTabIdx] = useState(-1);
   const [visitCounts, setVisitCounts] = useState({});
   const [cmdPaletteOpen, setCmdPaletteOpen] = useState(false);
   const [showTour, setShowTour] = useState(() => shouldShowTour());
@@ -148,6 +150,15 @@ export function Sidebar({ onCollapse }) {
     setSelectedTabIds(new Set());
   }, []);
 
+  // Select (on) or unselect (off) a set of tabs at once: a site's checkbox.
+  const selectTabs = useCallback((ids, on) => {
+    setSelectedTabIds(prev => {
+      const next = new Set(prev);
+      ids.forEach(id => (on ? next.add(id) : next.delete(id)));
+      return next;
+    });
+  }, []);
+
   const selectAllInWindow = useCallback((windowId) => {
     const win = tabs.windows.find(w => w.id === windowId);
     if (!win) return;
@@ -161,13 +172,94 @@ export function Sidebar({ onCollapse }) {
     });
   }, [tabs.windows]);
 
+  // How many windows vanish entirely if these ids go — the user deserves to know
+  // that before confirming, not after.
+  const countWindowsLost = useCallback((ids) => {
+    const closing = new Set(ids);
+    return filteredWindows.filter(w => w.tabs.length > 0 && w.tabs.every(t => closing.has(t.id))).length;
+  }, [filteredWindows]);
+
+  // One toast with Undo for any close of `count` tabs; Undo reopens them all.
+  const undoToast = useCallback((summary, count) => {
+    toast.success(summary, {
+      duration: 6000,
+      action: {
+        label: 'Undo',
+        onClick: () => animateList(async () => {
+          const restored = await tabs.undoCloseTabs(count);
+          toast.info(
+            restored > 0 ? `Restored ${restored} tab${restored > 1 ? 's' : ''}` : 'Nothing left to restore',
+            { duration: 2000 }
+          );
+        }),
+      },
+    });
+  }, [tabs, animateList]);
+
+  // Every bulk close goes through here: one batched remove, animated, one toast, one undo.
+  const closeTabsWithUndo = useCallback((ids, summary) => {
+    animateList(() => tabs.closeTabs(ids));
+    undoToast(summary, ids.length);
+  }, [tabs, animateList, undoToast]);
+
   const handleBulkClose = useCallback(() => {
-    const count = selectedTabIds.size;
-    selectedTabIds.forEach(id => tabs.closeTab(id));
+    const ids = [...selectedTabIds];
+    if (ids.length === 0) return;
     setSelectedTabIds(new Set());
     setSelectMode(false);
-    toast.success(`Closed ${count} tab${count > 1 ? 's' : ''}`);
-  }, [selectedTabIds, tabs]);
+    closeTabsWithUndo(ids, `Closed ${ids.length} tab${ids.length > 1 ? 's' : ''}`);
+  }, [selectedTabIds, closeTabsWithUndo]);
+
+  // Inverse of bulk close: keep what's selected, close everything else. Scoped to
+  // filteredAllTabs so focus-mode hidden tabs are never touched, and pinned tabs
+  // are skipped to match Chrome's own "Close other tabs".
+  const othersToClose = useMemo(() => {
+    if (selectedTabIds.size === 0) return [];
+    return filteredAllTabs.filter(t => !selectedTabIds.has(t.id) && !t.pinned);
+  }, [filteredAllTabs, selectedTabIds]);
+
+  const handleCloseOthers = useCallback(() => {
+    const keptCount = selectedTabIds.size;
+    if (keptCount === 0) return;
+    const ids = othersToClose.map(t => t.id);
+    if (ids.length === 0) { toast.info('No other tabs to close'); return; }
+    const pinnedSkipped = filteredAllTabs.filter(t => !selectedTabIds.has(t.id) && t.pinned).length;
+    const windowsLost = countWindowsLost(ids);
+    // Always confirm, even when the "confirm actions" setting is off: this is the
+    // one action that can wipe out the whole window in a single click.
+    setConfirmPending({
+      message: `Close ${ids.length} other tab${ids.length > 1 ? 's' : ''} and keep the ${keptCount} selected?` +
+        (windowsLost > 0 ? ` This closes ${windowsLost} window${windowsLost > 1 ? 's' : ''} entirely.` : ''),
+      action: () => {
+        setSelectedTabIds(new Set());
+        setSelectMode(false);
+        closeTabsWithUndo(
+          ids,
+          `Closed ${ids.length} tab${ids.length > 1 ? 's' : ''}, kept ${keptCount}` +
+          (pinnedSkipped > 0 ? ` and ${pinnedSkipped} pinned` : '')
+        );
+      },
+    });
+  }, [othersToClose, filteredAllTabs, selectedTabIds, countWindowsLost, closeTabsWithUndo]);
+
+  // Right-click "Close other tabs". Same rules as the bulk "Close rest" above —
+  // pinned tabs survive, focus-mode hidden tabs are untouched, always confirms —
+  // but scoped to the clicked tab's own window.
+  const handleCloseOthersInWindow = useCallback((tabId, windowId) => {
+    const win = filteredWindows.find(w => w.id === windowId);
+    if (!win) return;
+    const ids = win.tabs.filter(t => t.id !== tabId && !t.pinned).map(t => t.id);
+    if (ids.length === 0) { toast.info('No other tabs to close in this window'); return; }
+    const pinnedSkipped = win.tabs.filter(t => t.id !== tabId && t.pinned).length;
+    setConfirmPending({
+      message: `Close ${ids.length} other tab${ids.length > 1 ? 's' : ''} in this window?`,
+      action: () => closeTabsWithUndo(
+        ids,
+        `Closed ${ids.length} tab${ids.length > 1 ? 's' : ''}` +
+        (pinnedSkipped > 0 ? `, kept ${pinnedSkipped} pinned` : '')
+      ),
+    });
+  }, [filteredWindows, closeTabsWithUndo]);
 
   const handleDuplicate = useCallback((tabId) => {
     tabs.duplicateTab(tabId);
@@ -195,39 +287,54 @@ export function Sidebar({ onCollapse }) {
   const handleCloseTab = useCallback((tabId) => {
     const tabTitle = tabs.allTabs.find(t => t.id === tabId)?.title?.slice(0, 35) || 'Tab';
     withConfirm(`Close "${tabTitle}"?`, () => {
-      tabs.closeTab(tabId);
+      animateList(() => tabs.closeTab(tabId));
       toast.success(`Closed: ${tabTitle}`, {
         duration: 3000,
-        action: { label: 'Undo', onClick: () => tabs.undoCloseTab() },
+        action: { label: 'Undo', onClick: () => animateList(() => tabs.undoCloseTab()) },
       });
     });
-  }, [tabs, withConfirm]);
+  }, [tabs, withConfirm, animateList]);
 
-  const handleCloseDuplicates = useCallback(async () => {
-    const count = await tabs.closeDuplicates();
-    if (count > 0) toast.success(`Closed ${count} duplicate tab${count > 1 ? 's' : ''}`);
-    else toast.info('No duplicates found');
-  }, [tabs]);
+  // Same single toast + Undo as every other bulk close.
+  const handleCloseDuplicates = useCallback(() => {
+    if (duplicateInfo.count === 0) { toast.info('No duplicates found'); return; }
+    animateList(async () => {
+      const count = await tabs.closeDuplicates();
+      if (count > 0) undoToast(`Closed ${count} duplicate tab${count > 1 ? 's' : ''}`, count);
+      else toast.info('No duplicates found');
+    });
+  }, [tabs, duplicateInfo.count, animateList, undoToast]);
 
-  const handleToggleGrouping = useCallback(() => {
+  // Toolbar "Group by site" toggle. In another panel the button shows unpressed,
+  // so a click there means "show the list by site"; in the list it flips.
+  const handleToggleView = useCallback(() => {
+    if (activePanel) { setActivePanel(null); setViewMode('domain'); return; }
     setViewMode(prev => prev === 'window' ? 'domain' : 'window');
-    if (activePanel === 'heatmap' || activePanel === 'focus') setActivePanel(null);
   }, [activePanel]);
-
-  const handleToggleHeatmap = useCallback(() => {
-    setActivePanel(prev => prev === 'heatmap' ? null : 'heatmap');
-    setViewMode('window');
-  }, []);
 
   const handleToggleFocus = useCallback(() => {
     setActivePanel(prev => prev === 'focus' ? null : 'focus');
     setViewMode('window');
   }, []);
 
-  const handleSuspendInactive = useCallback(() => {
-    const count = tabs.suspendInactive();
-    if (count > 0) toast.success(`Suspended ${count} inactive tab${count > 1 ? 's' : ''}`);
-    else toast.info('No inactive tabs to suspend');
+  // "Background" is literal: every tab that is not the foreground one in its
+  // window. It used to be called "inactive", which read as "idle for a while" and
+  // made suspending 15 of 16 tabs look like a bug.
+  // Note the await — without it this compared a Promise to 0 and always claimed
+  // there was nothing to suspend, even right after suspending tabs.
+  const handleSuspendBackground = useCallback(async () => {
+    const { attempted, suspended } = await tabs.suspendBackgroundTabs();
+    if (suspended > 0) {
+      const refused = attempted - suspended;
+      toast.success(
+        `Suspended ${suspended} background tab${suspended > 1 ? 's' : ''}` +
+        (refused > 0 ? `, ${refused} could not be suspended` : '')
+      );
+    } else if (attempted > 0) {
+      toast.info(`Chrome would not suspend ${attempted === 1 ? 'that tab' : 'any of those tabs'} right now`);
+    } else {
+      toast.info('No background tabs to suspend');
+    }
   }, [tabs]);
 
   const handleUnsuspendAll = useCallback(async () => {
@@ -235,6 +342,25 @@ export function Sidebar({ onCollapse }) {
     if (count > 0) toast.success(`Restored ${count} tab${count > 1 ? 's' : ''}`);
     else toast.info('No suspended tabs');
   }, [tabs]);
+
+  // Paused tabs as a group. Close: every visible tab Chrome has paused, with the
+  // same single toast + Undo every bulk close uses (More menu and footer).
+  // Select: enter select mode with exactly the paused tabs ticked, so the action
+  // bar can close them or keep only them.
+  const pausedIds = useMemo(
+    () => filteredAllTabs.filter(t => tabs.suspendedTabs.has(t.id)).map(t => t.id),
+    [filteredAllTabs, tabs.suspendedTabs]
+  );
+  const handleClosePaused = useCallback(() => {
+    if (pausedIds.length === 0) { toast.info('No paused tabs'); return; }
+    closeTabsWithUndo(pausedIds, `Closed ${pausedIds.length} paused tab${pausedIds.length > 1 ? 's' : ''}`);
+  }, [pausedIds, closeTabsWithUndo]);
+  const handleSelectPaused = useCallback(() => {
+    if (pausedIds.length === 0) { toast.info('No paused tabs'); return; }
+    setActivePanel(null);
+    setSelectMode(true);
+    setSelectedTabIds(new Set(pausedIds));
+  }, [pausedIds]);
 
   const handleUnmuteAll = useCallback(() => {
     tabs.unmuteAll();
@@ -249,50 +375,55 @@ export function Sidebar({ onCollapse }) {
     toast.success(`Kept open: ${tab?.title?.slice(0, 35) || 'Tab'}`, { duration: 1500 });
   }, [tabs]);
 
-  const quickActionHandlers = {
-    onNewTab: () => withConfirm('Open a new tab?', tabs.createNewTab),
-    onNewWindow: () => withConfirm('Open a new window?', tabs.createNewWindow),
-    onCloseDuplicates: handleCloseDuplicates,
-    onMuteAll: () => { tabs.muteAll(); toast.success('All tabs muted'); },
-    onUnmuteAll: handleUnmuteAll,
-    onToggleGrouping: handleToggleGrouping,
-    onToggleHeatmap: handleToggleHeatmap,
-    onToggleFocus: handleToggleFocus,
-    onSuspendInactive: handleSuspendInactive,
-    onUnsuspendAll: handleUnsuspendAll,
-  };
-
+  // Keyboard. Rows are focusable (tabIndex -1) and keys act only on the row that
+  // has focus, so nothing can act on a tab you cannot see. ArrowDown from the
+  // search field (or nowhere) enters the list; Up/Down move between visible rows;
+  // Enter opens (or ticks, in select mode); Delete/Backspace closes. Esc leaves
+  // select mode.
   useEffect(() => {
     const handler = (e) => {
-      // Cmd+K (mac) / Ctrl+K (win/linux) opens the command palette — the
-      // Spotlight-style quick switcher advertised on the landing page. This is a
-      // visible overlay (unambiguous feedback), unlike silently focusing the
-      // inline search. toLowerCase() so it fires regardless of caps/shift.
+      // Keys inside the toolbar, the More menu, the action bar or an open
+      // suggestion list belong to them.
+      if (e.defaultPrevented || e.target.closest?.('[focusgroup], [popover], [role="menu"], [role="dialog"]')) return;
+      // Cmd+K (mac) / Ctrl+K (win/linux) opens the command palette.
       if ((e.metaKey || e.ctrlKey) && !e.shiftKey && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         setCmdPaletteOpen(true);
         return;
       }
       if (cmdPaletteOpen) return;
-      if (e.key === 'ArrowDown') {
+      if (e.key === 'Escape' && selectMode) { setSelectMode(false); setSelectedTabIds(new Set()); return; }
+
+      const row = e.target.closest?.('.tr-row');
+      const rows = () => [...(listRef.current?.querySelectorAll('.tr-row') || [])].filter(r => r.checkVisibility());
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        const outside = e.target === document.body || e.target === searchInputRef.current;
+        if (!row && !(outside && e.key === 'ArrowDown')) return;
+        const list = rows();
+        const next = row ? list[list.indexOf(row) + (e.key === 'ArrowDown' ? 1 : -1)] : list[0];
+        if (!next) return;
         e.preventDefault();
-        setSelectedTabIdx(prev => Math.min(prev + 1, filteredAllTabs.length - 1));
-      } else if (e.key === 'ArrowUp') {
+        next.focus();
+        next.scrollIntoView({ block: 'nearest' });
+        return;
+      }
+      if (!row || e.target !== row) return;
+      const tab = filteredAllTabs.find(t => String(t.id) === row.dataset.tabId);
+      if (!tab) return;
+      if (e.key === 'Enter') {
         e.preventDefault();
-        setSelectedTabIdx(prev => Math.max(prev - 1, 0));
-      } else if (e.key === 'Enter' && selectedTabIdx >= 0) {
-        // Index into the SAME list the arrow keys navigate (filtered), not the
-        // full tab list — otherwise a search filter selects the wrong tab.
-        const tab = filteredAllTabs[selectedTabIdx];
-        if (tab) handleSwitchTab(tab.id);
-      } else if ((e.key === 'Delete' || e.key === 'Backspace') && selectedTabIdx >= 0 && document.activeElement?.tagName !== 'INPUT') {
-        const tab = filteredAllTabs[selectedTabIdx];
-        if (tab) handleCloseTab(tab.id);
+        if (selectMode) toggleTabSelection(tab.id); else handleSwitchTab(tab.id);
+      } else if ((e.key === 'Delete' || e.key === 'Backspace') && !selectMode) {
+        e.preventDefault();
+        const list = rows();
+        const i = list.indexOf(row);
+        (list[i + 1] || list[i - 1])?.focus(); // keep focus in the list
+        handleCloseTab(tab.id);
       }
     };
     window.addEventListener('keydown', handler);
     return () => window.removeEventListener('keydown', handler);
-  }, [selectedTabIdx, filteredAllTabs, handleSwitchTab, handleCloseTab, cmdPaletteOpen, tabs]);
+  }, [filteredAllTabs, handleSwitchTab, handleCloseTab, toggleTabSelection, cmdPaletteOpen, selectMode]);
 
   const sharedTabProps = {
     showFavicons: settings.showFavicons,
@@ -310,7 +441,7 @@ export function Sidebar({ onCollapse }) {
     onDuplicate: handleDuplicate,
     onMoveToWindow: tabs.moveTab,
     onMoveToNewWindow: tabs.moveTabToNewWindow,
-    onCloseOthers: tabs.closeOtherTabs,
+    onCloseOthers: handleCloseOthersInWindow,
     onCloseToRight: tabs.closeTabsToRight,
     onReorderTab: tabs.reorderTab,
     onMoveTab: tabs.moveTab,
@@ -322,23 +453,28 @@ export function Sidebar({ onCollapse }) {
     selectedTabIds,
     onToggleSelect: toggleTabSelection,
     onSelectAllInWindow: selectAllInWindow,
+    onSelectTabs: selectTabs,
   };
 
-  // Advanced / secondary features — consolidated into a single header menu so the
-  // common path (search + tabs) stays uncluttered. Nothing removed, just demoted.
-  // Single overflow menu — replaces the old separate toolbar "More" + header
-  // "Advanced" menus. Sectioned so views and bulk actions stay distinct.
-  const advancedItems = [
-    { type: 'label', text: 'Views' },
+  // Everything that is not search, view switch or select lives in the toolbar's
+  // single "More actions" menu. New tab / new window are gone: Chrome has them.
+  const menuItems = [
+    { id: 'focus', icon: Focus, label: 'Focus mode', onClick: handleToggleFocus },
     { id: 'heatmap', icon: Flame, label: 'Activity', onClick: () => setActivePanel(prev => prev === 'heatmap' ? null : 'heatmap') },
-    { id: 'autoclose', icon: Timer, label: 'Auto-Close', onClick: () => setActivePanel('autoclose') },
-    { id: 'sep1' },
-    { type: 'label', text: 'Tab actions' },
-    { id: 'suspend', icon: Pause, label: 'Suspend inactive', onClick: quickActionHandlers.onSuspendInactive },
-    { id: 'resume', icon: Play, label: 'Resume all', onClick: quickActionHandlers.onUnsuspendAll },
-    { id: 'mute', icon: VolumeX, label: 'Mute all', onClick: quickActionHandlers.onMuteAll },
-    { id: 'unmute', icon: Volume2, label: 'Unmute all', onClick: quickActionHandlers.onUnmuteAll },
-    { id: 'dupes', icon: ClipboardCheck, label: 'Close duplicates', onClick: quickActionHandlers.onCloseDuplicates },
+    { id: 'autoclose', icon: Timer, label: 'Auto-close', onClick: () => setActivePanel('autoclose') },
+    { id: 'sep1', sep: true },
+    { id: 'suspend', icon: Pause, label: 'Suspend background tabs', onClick: handleSuspendBackground },
+    { id: 'resume', icon: Play, label: 'Resume paused tabs', onClick: handleUnsuspendAll },
+    { id: 'select-paused', icon: CirclePause, label: 'Select paused tabs', onClick: handleSelectPaused },
+    { id: 'close-paused', icon: Trash2, label: 'Close paused tabs', onClick: handleClosePaused },
+    { id: 'mute', icon: VolumeX, label: 'Mute all', onClick: () => { tabs.muteAll(); toast.success('All tabs muted'); } },
+    { id: 'unmute', icon: Volume2, label: 'Unmute all', onClick: handleUnmuteAll },
+    { id: 'dupes', icon: CopyMinus, label: 'Close duplicates', onClick: handleCloseDuplicates },
+    // Web preview only: the Chrome side panel has no collapse API.
+    ...(onCollapse && !isExtensionContext() ? [
+      { id: 'sep2', sep: true },
+      { id: 'collapse', icon: PanelLeftClose, label: 'Collapse sidebar', onClick: () => onCollapse() },
+    ] : []),
   ];
 
   const showBackButton = ['settings', 'heatmap', 'help', 'autoclose', 'profiles'].includes(activePanel);
@@ -346,7 +482,7 @@ export function Sidebar({ onCollapse }) {
   if (activePanel === 'focus') {
     return (
       <TooltipProvider delayDuration={300}>
-        <div className="flex flex-col h-full bg-background font-body" data-testid="sidebar">
+        <div className="tr-panel flex flex-col h-full bg-background font-body" data-testid="sidebar">
           <FocusMode
             allTabs={tabs.allTabs}
             windows={tabs.windows}
@@ -356,7 +492,7 @@ export function Sidebar({ onCollapse }) {
             onUnhideTabs={tabs.unhideTabs}
             persistedFocus={persistedFocus}
           />
-          <StatsBar allTabs={tabs.allTabs} suspendedCount={tabs.suspendedTabs.size} dupCount={duplicateInfo.count} />
+          <div className="tr-foot"><FooterStats allTabs={tabs.allTabs} suspendedCount={tabs.suspendedTabs.size} dupCount={duplicateInfo.count} /></div>
         </div>
       </TooltipProvider>
     );
@@ -364,7 +500,7 @@ export function Sidebar({ onCollapse }) {
 
   return (
     <TooltipProvider delayDuration={300}>
-      <div className="flex flex-col h-full bg-background font-body" data-testid="sidebar">
+      <div className="tr-panel flex flex-col h-full bg-background font-body" data-testid="sidebar">
         <CommandPalette allTabs={tabs.allTabs} onSwitch={handleSwitchTab} isOpen={cmdPaletteOpen} onClose={() => setCmdPaletteOpen(false)} />
 
         {/* First-time tour */}
@@ -399,133 +535,21 @@ export function Sidebar({ onCollapse }) {
           </div>
         )}
 
-        {/* Header */}
-        <div className="px-2 pt-2 pb-1 space-y-1 bg-background/95 border-b border-border backdrop-blur-md sticky top-0 z-10" data-testid="sidebar-header">
-          {/* Row 1: title + panel buttons */}
-          <div className="flex items-center gap-1.5">
-            {/* Wordmark only — the plane mark lives on the Chrome toolbar icon, no need
-                to duplicate it inside the panel. Two-tone matches the landing page. */}
-            <span className="text-[13px] font-heading font-bold tracking-tight shrink-0" data-testid="brand-lockup">
-              <span className="text-foreground">Tab</span>{' '}
-              <span className="text-primary">Pilot</span>
-            </span>
-            <div className="flex-1" />
-            {/* More menu — genuinely secondary panels (Settings lives bottom-right) */}
-            <DropdownMenu>
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <DropdownMenuTrigger asChild>
-                    <button
-                      data-testid="advanced-menu-btn"
-                      aria-label="Advanced menu"
-                      className={`cursor-pointer p-1.5 rounded-md transition-all duration-150 active:scale-95
-                        ${['heatmap', 'autoclose', 'help'].includes(activePanel)
-                          ? 'text-primary bg-primary/15'
-                          : 'text-foreground/50 hover:text-foreground hover:bg-[hsl(var(--hover-medium))]'
-                        }`}
-                    >
-                      <SlidersHorizontal size={13} strokeWidth={1.8} />
-                    </button>
-                  </DropdownMenuTrigger>
-                </TooltipTrigger>
-                <TooltipContent side="bottom" className="text-[10px] font-body">Advanced</TooltipContent>
-              </Tooltip>
-              <DropdownMenuContent align="end" className="w-44 font-body">
-                {advancedItems.map((item, i) => {
-                  if (item.type === 'label') {
-                    return <DropdownMenuLabel key={`l${i}`} className="text-[10px] text-muted-foreground/60 font-normal uppercase tracking-wider">{item.text}</DropdownMenuLabel>;
-                  }
-                  if (item.id?.startsWith('sep')) {
-                    return <DropdownMenuSeparator key={item.id} />;
-                  }
-                  const Icon = item.icon;
-                  return (
-                    <DropdownMenuItem key={item.id} onClick={item.onClick} data-testid={`advanced-${item.id}`} className="text-xs gap-2 cursor-pointer">
-                      <Icon size={13} strokeWidth={1.5} /> {item.label}
-                    </DropdownMenuItem>
-                  );
-                })}
-              </DropdownMenuContent>
-            </DropdownMenu>
-            {/* Collapse — only in web preview mode (sidePanel has no collapse API) */}
-            {onCollapse && !isExtensionContext() && (
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <button
-                    data-testid="collapse-sidebar-btn"
-                    aria-label="Collapse sidebar"
-                    onClick={() => onCollapse()}
-                    className="p-1.5 rounded-md transition-all duration-150 text-foreground/50 hover:text-foreground hover:bg-[hsl(var(--hover-medium))] active:scale-95"
-                  >
-                    <ArrowLeft size={13} strokeWidth={1.8} />
-                  </button>
-                </TooltipTrigger>
-                <TooltipContent side="bottom" className="text-[10px] font-body">Collapse sidebar</TooltipContent>
-              </Tooltip>
-            )}
-          </div>
-          {/* Row 2: full-width search bar */}
+        {/* Header: one row, search plus at most three icon buttons */}
+        <div className="tr-hdr" data-testid="sidebar-header">
           <SearchBar
             query={search.query} setQuery={search.setQuery}
             resultCount={search.resultCount} clearSearch={search.clearSearch}
             inputRef={searchInputRef} suggestions={search.suggestions}
             onSwitchTab={handleSwitchTab}
           />
-          {/* Only show toolbar when viewing tabs (no active panel or heatmap/focus which are tab-related) */}
-          {(!activePanel || activePanel === 'heatmap' || activePanel === 'focus') && (
-            <QuickActions handlers={quickActionHandlers} viewMode={viewMode} activePanel={activePanel}
-              selectMode={selectMode} onToggleSelectMode={toggleSelectMode} />
-          )}
+          <QuickActions
+            viewMode={viewMode} onToggleView={handleToggleView} inListView={!activePanel}
+            selectMode={selectMode} onToggleSelectMode={toggleSelectMode} showSelect={!activePanel}
+            menuItems={menuItems}
+          />
         </div>
-
-        {/* Bulk action bar */}
-        {selectMode && (
-          <div className="px-2.5 py-1.5 bg-primary/[0.08] border-b border-primary/20 flex items-center gap-2.5" data-testid="bulk-action-bar">
-            {/* Select all / deselect all checkbox */}
-            <button
-              onClick={selectedTabIds.size === filteredAllTabs.length ? deselectAllTabs : selectAllTabs}
-              className="cursor-pointer shrink-0"
-              data-testid="select-all-checkbox"
-              title={selectedTabIds.size === filteredAllTabs.length ? 'Deselect all' : 'Select all'}
-            >
-              <div className={`w-3.5 h-3.5 rounded-[3px] border flex items-center justify-center cursor-pointer transition-all duration-150
-                ${selectedTabIds.size === filteredAllTabs.length
-                  ? 'bg-primary border-primary'
-                  : selectedTabIds.size > 0
-                    ? 'bg-primary/30 border-primary/60'
-                    : 'border-muted-foreground/40 hover:border-muted-foreground/60'
-                }`}
-              >
-                {selectedTabIds.size === filteredAllTabs.length && <Check size={10} className="text-primary-foreground" strokeWidth={3} />}
-                {selectedTabIds.size > 0 && selectedTabIds.size < filteredAllTabs.length && <Minus size={10} className="text-primary" strokeWidth={3} />}
-              </div>
-            </button>
-            <span className="text-[11px] font-heading font-semibold text-foreground/80 flex-1">
-              {selectedTabIds.size} selected
-            </span>
-            {selectedTabIds.size > 0 && (
-              <button
-                onClick={deselectAllTabs}
-                className="cursor-pointer flex items-center gap-1 text-[10px] font-heading font-semibold text-muted-foreground hover:text-foreground
-                  transition-colors px-2 py-1 rounded-md hover:bg-[hsl(var(--hover-medium))]"
-                data-testid="clear-selection-btn"
-              >
-                <XIcon size={10} strokeWidth={2} />
-                Clear
-              </button>
-            )}
-            <button
-              onClick={handleBulkClose}
-              disabled={selectedTabIds.size === 0}
-              className="cursor-pointer flex items-center gap-1 text-[10px] font-heading font-semibold text-destructive hover:text-destructive/80
-                disabled:opacity-40 disabled:cursor-not-allowed transition-colors px-2 py-1 rounded-md bg-destructive/10 hover:bg-destructive/15"
-              data-testid="bulk-close-btn"
-            >
-              <Trash2 size={11} strokeWidth={2} />
-              Close {selectedTabIds.size}
-            </button>
-          </div>
-        )}
+        <RowHints />
 
         {/* Back button — always visible outside scroll area */}
         {showBackButton && (
@@ -540,7 +564,7 @@ export function Sidebar({ onCollapse }) {
 
         {/* Content */}
         <ScrollArea className="flex-1">
-          <div className="w-full pr-1.5" data-testid="sidebar-scroll-content">
+          <div className="w-full" data-testid="sidebar-scroll-content">
           {activePanel === 'settings' ? (
             <div className="animate-panel-enter"><SettingsPanel settings={settings} onUpdate={updateSetting} onOpenProfiles={() => setActivePanel('profiles')} /></div>
           ) : activePanel === 'heatmap' ? (
@@ -556,7 +580,7 @@ export function Sidebar({ onCollapse }) {
           ) : activePanel === 'profiles' ? (
             <div className="animate-panel-enter"><ProfilePanel /></div>
           ) : (
-            <div>
+            <div ref={listRef}>
               {/* Duplicate banner sits at the top, next to the tabs it refers to */}
               <DuplicatePanel allTabs={filteredAllTabs} duplicates={duplicateInfo.groups} onCloseDuplicates={handleCloseDuplicates} onCloseTab={handleCloseTab} />
               {/* Favorites section — proper card (border + rounded + tint)
@@ -594,7 +618,7 @@ export function Sidebar({ onCollapse }) {
                           onDuplicate={handleDuplicate}
                           onMoveToNewWindow={tabs.moveTabToNewWindow}
                           onMoveToWindow={tabs.moveTab}
-                          onCloseOthers={tabs.closeOtherTabs}
+                          onCloseOthers={handleCloseOthersInWindow}
                           onCloseToRight={tabs.closeTabsToRight}
                           onSuspend={tabs.suspendTab}
                           onUnsuspend={tabs.unsuspendTab}
@@ -612,6 +636,7 @@ export function Sidebar({ onCollapse }) {
                   </div>
                 );
               })()}
+              <div className="tr-list px-1 pb-2">
               {viewMode === 'window' ? (
                 filteredWindows.map(win => (
                   <WindowGroup
@@ -629,6 +654,7 @@ export function Sidebar({ onCollapse }) {
               ) : (
                 <DomainView allTabs={filteredAllTabs} {...sharedTabProps} />
               )}
+              </div>
               {(filteredAllTabs.length === 0 || (search.query.trim() && search.resultCount === 0)) && (
                 <div className="px-4 py-12 text-center" data-testid="empty-state">
                   <p className="text-[12px] font-body text-muted-foreground">
@@ -649,7 +675,59 @@ export function Sidebar({ onCollapse }) {
           </div>
         </ScrollArea>
 
-        <ProfileSwitcher onOpenSettings={() => setActivePanel('settings')} onOpenHelp={() => setActivePanel('help')} onOpenProfiles={() => setActivePanel('profiles')} allTabs={filteredAllTabs} suspendedCount={tabs.suspendedTabs.size} dupCount={duplicateInfo.count} />
+        {/* Select mode: compact action bar above the footer. Count, then icon
+            actions with tooltips. An action that cannot run stays focusable
+            (aria-disabled) and its tooltip says why. */}
+        {selectMode && !activePanel && (() => {
+          const n = selectedTabIds.size;
+          const total = filteredAllTabs.length;
+          const allSel = total > 0 && n === total;
+          const keepWhy = n === 0
+            ? 'Select the tabs to keep first'
+            : othersToClose.length > 0 ? null
+              : allSel ? 'Nothing else to close' : 'Nothing else to close. Pinned tabs are always kept';
+          const acts = [
+            { id: 'close', icon: Trash2, label: 'Close selected tabs', tip: n ? `Close ${n} selected` : 'Select tabs to close', off: n === 0, run: handleBulkClose, testid: 'bulk-close-btn' },
+            { id: 'keep', icon: ListFilter, label: 'Keep only selected tabs', tip: keepWhy || `Keep these ${n}, close the other ${othersToClose.length}`, off: !!keepWhy, run: handleCloseOthers, testid: 'bulk-close-others-btn' },
+            { id: 'clear', icon: X, label: 'Clear selection', tip: 'Clear selection', off: n === 0, run: deselectAllTabs, testid: 'bulk-clear-btn' },
+          ];
+          return (
+            <div className="tr-actbar" data-testid="bulk-action-bar">
+              <div className="tr-actbar-in" role="toolbar" aria-label="Selected tabs" {...{ focusgroup: 'toolbar' }}>
+                <input
+                  type="checkbox"
+                  className="tr-cbx"
+                  checked={allSel}
+                  ref={(el) => { if (el) el.indeterminate = n > 0 && !allSel; }}
+                  onChange={allSel ? deselectAllTabs : selectAllTabs}
+                  aria-label="Select all tabs"
+                  data-testid="select-all-checkbox"
+                />
+                <span className="n" data-testid="selected-count" aria-live="polite">{n} selected</span>
+                <span className="sp" />
+                {acts.map(({ id, icon: Icon, label, off, run, testid }) => (
+                  <button
+                    key={id}
+                    type="button"
+                    className="tr-ib"
+                    aria-label={label}
+                    aria-disabled={off || undefined}
+                    onClick={() => { if (!off) run(); }}
+                    data-testid={testid}
+                    {...{ interestfor: `tr-tip-act-${id}` }}
+                  >
+                    <Icon aria-hidden="true" strokeWidth={1.75} />
+                  </button>
+                ))}
+              </div>
+              {acts.map(({ id, tip }) => (
+                <div key={id} id={`tr-tip-act-${id}`} popover="hint" className="tr-hint" aria-hidden="true">{tip}</div>
+              ))}
+            </div>
+          );
+        })()}
+
+        <ProfileSwitcher onOpenSettings={() => setActivePanel('settings')} onOpenHelp={() => setActivePanel('help')} onOpenProfiles={() => setActivePanel('profiles')} allTabs={filteredAllTabs} suspendedCount={tabs.suspendedTabs.size} dupCount={duplicateInfo.count} onReopenPaused={handleUnsuspendAll} onClosePaused={handleClosePaused} />
       </div>
     </TooltipProvider>
   );

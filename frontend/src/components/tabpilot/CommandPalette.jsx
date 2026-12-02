@@ -70,7 +70,7 @@ export function CommandPalette({ allTabs, onSwitch, isOpen, onClose }) {
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Type to switch to any tab..."
+            placeholder="Find a tab…"
             className="flex-1 bg-transparent text-sm font-body text-foreground placeholder:text-muted-foreground/40 focus:outline-none"
           />
           <button onClick={onClose} className="p-1 rounded-md text-muted-foreground hover:text-foreground hover:bg-[hsl(var(--hover-medium))] transition-colors">
@@ -88,8 +88,9 @@ export function CommandPalette({ allTabs, onSwitch, isOpen, onClose }) {
                 key={tab.id}
                 data-testid={`cmd-result-${tab.id}`}
                 onClick={() => { onSwitch(tab.id); onClose(); }}
+                onMouseMove={() => idx !== selectedIdx && setSelectedIdx(idx)}
                 className={`w-full flex items-center gap-3 px-4 py-2 text-left transition-colors
-                  ${idx === selectedIdx ? 'bg-primary/10' : 'hover:bg-[hsl(var(--hover-subtle))]'}`}
+                  ${idx === selectedIdx ? 'bg-primary/10' : ''}`}
               >
                 <img
                   src={getFaviconUrl(tab.url, tab.favIconUrl)}
@@ -112,10 +113,15 @@ export function CommandPalette({ allTabs, onSwitch, isOpen, onClose }) {
         </div>
 
         {/* Footer hint */}
-        <div className="flex items-center justify-between px-4 py-2 border-t border-border/40 text-[11px] text-muted-foreground/50 font-mono">
-          <span>Arrow keys to navigate</span>
-          <span>Enter to switch</span>
-          <span>Esc to close</span>
+        <div className="flex items-center gap-4 px-4 py-2 border-t border-border/40 text-[11px] text-muted-foreground whitespace-nowrap">
+          {[['↑', '↓', 'Move'], ['↵', 'Open tab'], ['Esc', 'Close']].map((hint) => (
+            <span key={hint.at(-1)} className="flex items-center gap-1">
+              {hint.slice(0, -1).map(k => (
+                <kbd key={k} className="min-w-[18px] h-[18px] px-1 grid place-items-center rounded bg-muted text-foreground/80 text-[10.5px] font-sans">{k}</kbd>
+              ))}
+              <span className="ml-0.5">{hint.at(-1)}</span>
+            </span>
+          ))}
         </div>
       </div>
     </div>

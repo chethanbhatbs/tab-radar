@@ -1,15 +1,17 @@
 import { useState, useCallback, useEffect } from 'react';
 import { isExtensionContext, chromeStorageGet, chromeStorageSet } from '@/utils/chromeAdapter';
+import { setSmartDuplicateMatching } from '@/utils/grouping';
 
 const STORAGE_KEY = 'tabpilot_settings';
 
 const DEFAULT_SETTINGS = {
-  theme: 'light',
+  theme: 'system',
   accentColor: 'blue',
   defaultView: 'window',
   showFavicons: true,
   showUrls: true,
   confirmActions: false,
+  smartDuplicateMatching: false,
   showTabCountBadge: true,
   compactMode: false,
   // Auto-close rules (persisted so they survive panel switches)
@@ -22,7 +24,10 @@ const DEFAULT_SETTINGS = {
 function loadSettingsFromLocalStorage() {
   try {
     const data = localStorage.getItem(STORAGE_KEY);
-    return data ? { ...DEFAULT_SETTINGS, ...JSON.parse(data) } : DEFAULT_SETTINGS;
+    const settings = data ? { ...DEFAULT_SETTINGS, ...JSON.parse(data) } : DEFAULT_SETTINGS;
+    // Sync before first render so dedupe never runs one frame with the wrong rule
+    setSmartDuplicateMatching(settings.smartDuplicateMatching);
+    return settings;
   } catch {
     return DEFAULT_SETTINGS;
   }
@@ -72,9 +77,19 @@ export function useSettings() {
     });
   }, []);
 
-  // Apply theme (light/dark)
+  // Keep the module-level dedupe rule in grouping.js in sync (covers
+  // chrome.storage loads and cross-window changes, not just local toggles)
+  useEffect(() => {
+    setSmartDuplicateMatching(settings.smartDuplicateMatching);
+  }, [settings.smartDuplicateMatching]);
+
+  // Apply theme. Colours come from light-dark() tokens, so color-scheme decides:
+  // :root is "light dark" (follows the system) unless data-theme forces one.
+  // The .dark class is kept in sync for the older Tailwind dark: styles.
   useEffect(() => {
     const root = document.documentElement;
+    if (settings.theme === 'light' || settings.theme === 'dark') root.dataset.theme = settings.theme;
+    else delete root.dataset.theme;
     if (settings.theme === 'dark') {
       root.classList.add('dark');
     } else if (settings.theme === 'light') {

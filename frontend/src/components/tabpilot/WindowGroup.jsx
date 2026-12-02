@@ -1,9 +1,9 @@
 import { useState, useCallback, useMemo, useRef } from 'react';
-import { ChevronRight, X, Monitor, Plus, Check, MoreHorizontal, Minimize2, FilePlus } from 'lucide-react';
+import { ChevronRight, X, Monitor, MoreHorizontal, Minimize2, FilePlus } from 'lucide-react';
 import { TabItem } from './TabItem';
 import { TabGroupHeader } from './TabGroupHeader';
 import { TAB_GROUP_COLORS } from '@/utils/mockData';
-import { getDomain } from '@/utils/grouping';
+import { getDisplayDomain } from '@/utils/grouping';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, DropdownMenuSeparator
@@ -42,7 +42,7 @@ export function WindowGroup({
   const windowSummary = useMemo(() => {
     const domains = {};
     win.tabs.forEach(t => {
-      const d = getDomain(t.url);
+      const d = getDisplayDomain(t.url);
       domains[d] = (domains[d] || 0) + 1;
     });
     const sorted = Object.entries(domains).sort((a, b) => b[1] - a[1]);
@@ -179,7 +179,7 @@ export function WindowGroup({
         if (!renderedGroupHeaders.has(group.id)) {
           renderedGroupHeaders.add(group.id);
           elements.push(
-            <div key={`gh-${group.id}`} className="mt-0.5">
+            <div key={`gh-${group.id}`} className="tr-gh">
               <TabGroupHeader
                 group={group}
                 collapsed={collapsedGroups[group.id]}
@@ -194,7 +194,7 @@ export function WindowGroup({
             <div
               key={tab.id}
               data-drop-idx={tabIdx}
-              className={`animate-slide-in border-l-[3px] border-l-transparent ${dragOverIdx === tabIdx ? 'border-t-2 border-t-primary' : ''}`}
+              className={dragOverIdx === tabIdx ? 'tr-drop' : undefined}
             >
               <TabItem tab={tab} isActive={tab.active && isFocused} suspended={suspendedTabs?.has(tab.id)}
                 isDuplicate={duplicateTabIds?.has(tab.id)}
@@ -209,7 +209,7 @@ export function WindowGroup({
           <div
             key={tab.id}
             data-drop-idx={tabIdx}
-            className={`animate-slide-in border-l-[3px] border-l-transparent ${dragOverIdx === tabIdx ? 'border-t-2 border-t-primary' : ''}`}
+            className={dragOverIdx === tabIdx ? 'tr-drop' : undefined}
           >
             <TabItem tab={tab} isActive={tab.active && isFocused} suspended={suspendedTabs?.has(tab.id)}
               isDuplicate={duplicateTabIds?.has(tab.id)}
@@ -224,41 +224,35 @@ export function WindowGroup({
 
   return (
     <Collapsible open={isOpen} onOpenChange={setIsOpen}>
-      <div data-testid={`window-group-${win.id}`}>
+      <div className="tr-wgroup" data-testid={`window-group-${win.id}`}>
+        {/* Sticky while its tabs scroll past; gains a hairline only once stuck */}
+        <div className="tr-win-sticky">
         <CollapsibleTrigger asChild>
-          <div className={`group/window flex items-center justify-between px-2.5 py-1.5 cursor-pointer
-            hover:bg-[hsl(var(--hover-subtle))] transition-colors duration-150
-            ${isFocused ? 'bg-primary/[0.06]' : ''}`}
-          >
-            <div className="flex items-center gap-2">
-              {selectMode ? (
-                <button
-                  onClick={(e) => { e.stopPropagation(); onSelectAllInWindow?.(win.id); }}
-                  className="cursor-pointer shrink-0"
-                  data-testid={`select-all-window-${win.id}`}
-                >
-                  {(() => {
-                    const allSel = win.tabs.length > 0 && win.tabs.every(t => selectedTabIds?.has(t.id));
-                    const someSel = win.tabs.some(t => selectedTabIds?.has(t.id));
-                    return (
-                      <div className={`w-3.5 h-3.5 rounded-[3px] border flex items-center justify-center cursor-pointer transition-all duration-150
-                        ${allSel ? 'bg-primary border-primary' : someSel ? 'bg-primary/30 border-primary/60' : 'border-muted-foreground/30'}`}>
-                        {allSel && <Check size={10} className="text-primary-foreground" strokeWidth={3} />}
-                        {someSel && !allSel && <div className="w-1.5 h-0.5 rounded-full bg-primary" />}
-                      </div>
-                    );
-                  })()}
-                </button>
-              ) : (
+          <div className="group/window tr-win">
+              {selectMode ? (() => {
+                const nSel = win.tabs.filter(t => selectedTabIds?.has(t.id)).length;
+                const allSel = win.tabs.length > 0 && nSel === win.tabs.length;
+                return (
+                  <input
+                    type="checkbox"
+                    className="tr-cbx"
+                    checked={allSel}
+                    ref={(el) => { if (el) el.indeterminate = nSel > 0 && !allSel; }}
+                    onChange={() => onSelectAllInWindow?.(win.id)}
+                    onClick={(e) => e.stopPropagation()}
+                    aria-label={`Select all ${win.tabs.length} tabs in ${win.name || 'this window'}`}
+                    data-testid={`select-all-window-${win.id}`}
+                  />
+                );
+              })() : (
                 <ChevronRight
-                  size={13}
-                  className={`text-muted-foreground/50 transition-transform duration-200 ${isOpen ? 'rotate-90' : ''}`}
+                  className={`tr-win-ic transition-transform duration-200 ${isOpen ? 'rotate-90' : ''}`}
                   strokeWidth={2}
                 />
               )}
-              <Monitor size={12} className={isFocused ? 'text-primary' : 'text-muted-foreground/60'} strokeWidth={1.5} />
-              <div>
-                <div className="flex items-center gap-1.5">
+              <Monitor className="tr-win-ic" strokeWidth={2} />
+              <div className="wt">
+                <div className="wn">
                   {isRenaming ? (
                     <input
                       ref={renameInputRef}
@@ -270,12 +264,12 @@ export function WindowGroup({
                         if (e.key === 'Escape') setIsRenaming(false);
                       }}
                       onClick={(e) => e.stopPropagation()}
-                      className="text-[11px] font-heading font-semibold bg-card/60 border border-primary/40 rounded px-1 w-[110px] outline-none text-foreground"
+                      className="text-[11px] font-semibold bg-transparent border border-primary/40 rounded px-1 w-[130px] outline-none text-foreground"
                       data-testid={`window-rename-input-${win.id}`}
                     />
                   ) : (
                     <span
-                      className="text-[11px] font-heading font-semibold tracking-tight cursor-text"
+                      className="cursor-text truncate"
                       onDoubleClick={(e) => { e.stopPropagation(); handleStartRename(); }}
                       title="Double-click to rename"
                       data-testid={`window-name-${win.id}`}
@@ -283,25 +277,25 @@ export function WindowGroup({
                       {win.name || 'Window'}
                     </span>
                   )}
-                  <span className="text-[11px] text-muted-foreground/60 font-mono">{tabCount}</span>
+                  <span className="wc">{tabCount}</span>
                   {isFocused && (
-                    <div className="h-1.5 w-1.5 rounded-full bg-primary animate-pulse-glow" />
+                    <span className="dot" title="Current window" />
                   )}
                 </div>
-                <div className="text-[11px] text-muted-foreground/60 font-body italic truncate max-w-[180px]">
+                <div className="ws">
                   {windowSummary}
                 </div>
               </div>
-            </div>
             <div className="flex items-center gap-0.5 opacity-0 group-hover/window:opacity-100 transition-opacity duration-150">
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
                   <button
                     data-testid={`window-menu-${win.id}`}
                     onClick={(e) => e.stopPropagation()}
-                    className="cursor-pointer p-0.5 rounded-[3px] text-muted-foreground/50 hover:text-foreground hover:bg-[hsl(var(--hover-medium))] transition-colors"
+                    className="tr-btn ghost icon"
+                    aria-label="Window menu"
                   >
-                    <MoreHorizontal size={11} strokeWidth={1.5} />
+                    <MoreHorizontal strokeWidth={2} />
                   </button>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end" className="w-40 font-body">
@@ -320,11 +314,12 @@ export function WindowGroup({
             </div>
           </div>
         </CollapsibleTrigger>
+        </div>
 
         <CollapsibleContent>
           <div
             ref={tabListRef}
-            className="pb-0.5 pl-5"
+            className="tr-win-tabs"
             onDragOver={handleContainerDragOver}
             onDrop={handleContainerDrop}
             onDragLeave={handleContainerDragLeave}
@@ -344,19 +339,18 @@ export function WindowGroup({
                 <>
                   {visible}
                   <button
+                    type="button"
                     data-testid={`show-more-${win.id}`}
                     onClick={() => setShowAllTabs(true)}
-                    className="flex items-center gap-1 w-full px-2 py-1 text-[10px] text-primary/70
-                      hover:text-primary hover:bg-primary/[0.04] transition-colors font-body"
+                    className="tr-more"
                   >
-                    <ChevronRight size={10} strokeWidth={2} />
-                    Show {remaining} more tab{remaining > 1 ? 's' : ''}
+                    Show {remaining} more
                   </button>
                 </>
               );
             })()}
             {/* End-of-list drop indicator */}
-            <div className={`h-1 transition-colors duration-150 ${dragOverIdx === win.tabs.length ? 'border-t-2 border-t-primary' : ''}`} />
+            <div className={`tr-drop-end ${dragOverIdx === win.tabs.length ? 'tr-drop' : ''}`} />
           </div>
         </CollapsibleContent>
       </div>
