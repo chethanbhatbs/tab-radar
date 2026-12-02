@@ -5,7 +5,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/chethanbhatbs/tab-radar/releases/latest/download/tab-radar.zip"><img alt="Download Tab Radar" src="https://img.shields.io/badge/Download-2ea44f?style=for-the-badge&logo=googlechrome&logoColor=white"></a>
+  <a href="https://github.com/chethanbhatbs/tab-radar/releases/latest"><img alt="Download Tab Radar" src="https://img.shields.io/badge/Download-2ea44f?style=for-the-badge&logo=googlechrome&logoColor=white"></a>
   &nbsp;
   <a href="https://chethanbhatbs.github.io/tab-radar/"><img alt="Live demo" src="https://img.shields.io/badge/Live%20Demo-2563eb?style=for-the-badge&logo=googlechrome&logoColor=white"></a>
 </p>
@@ -155,7 +155,7 @@ A guided tour highlights key features when you first install Tab Radar.
 
 ### Quick Install (3 steps)
 
-1. **Download the latest [`tab-radar.zip`](https://github.com/chethanbhatbs/tab-radar/releases/latest/download/tab-radar.zip)** (built and attached by CI on every release) and extract it to a folder you keep around.
+1. **Download the zip from the [latest release](https://github.com/chethanbhatbs/tab-radar/releases/latest)** (built and attached by CI on every release) and extract it to a folder you keep around.
 
 2. **Load in Chrome:**
    - Open `chrome://extensions/` in Chrome

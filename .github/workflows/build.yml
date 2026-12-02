@@ -32,7 +32,10 @@ jobs:
 
       - name: Package extension zip (manifest at zip root — Chrome Web Store format)
         working-directory: extension/tabpilot
-        run: zip -r ../../tab-radar.zip . -x '*.DS_Store' -x 'README.md' -x 'icons/source.png'
+        # Ship only what Chrome runs. CHROMEWEBSTORE.md lives at the repo root, so it is
+        # not inside extension/tabpilot today; '*.md' (which zip matches at any depth)
+        # still keeps it, README.md, and any other doc out if one is ever copied in.
+        run: zip -r ../../tab-radar.zip . -x '*.DS_Store' -x '*.md' -x '*.map' -x 'icons/source.png'
 
       - uses: actions/upload-artifact@v4
         with:

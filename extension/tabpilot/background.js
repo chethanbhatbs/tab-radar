@@ -44,6 +44,8 @@ async function updateBadge() {
 
 // Debounced notification — prevents cascade of rapid-fire events from overwhelming
 // the side panel with refreshes (which causes lag and can make Chrome kill the panel)
+// In-memory on purpose: a 100 ms debounce timer is fine to lose. If the worker
+// stops before it fires, the side panel simply refreshes on the next tab event.
 let notifyTimer = null;
 function notifySidepanel() {
   if (notifyTimer) clearTimeout(notifyTimer);
@@ -55,93 +57,94 @@ function notifySidepanel() {
 
 // The in-page command center (content script) is gone — both keyboard commands
 // now land on the side panel, which hosts the Cmd+K palette.
-chrome.commands.onCommand.addListener((command) => {
-  if (command === 'open-command-center') {
-    chrome.windows.getLastFocused().then((win) => {
-      if (win?.id) chrome.sidePanel.open({ windowId: win.id }).catch(() => {});
-    }).catch(() => {});
+chrome.commands.onCommand.addListener(async (command) => {
+  if (command !== 'open-command-center') return;
+  try {
+    const win = await chrome.windows.getLastFocused();
+    if (win?.id) await chrome.sidePanel.open({ windowId: win.id });
+  } catch (e) {
+    console.warn('open-command-center: could not open side panel:', e);
   }
 });
 
 // ── Focus Mode: strict tab/window restriction ─────────────────────
 // When focus mode is active:
 // - Block switching to non-focus tabs (force back to a focus tab)
-// - Close any newly created tabs immediately
-// - Close any newly created windows and refocus a focus window
-// - Block window switches to windows without focus tabs
-let focusModeState = null; // { focusTabIds: Set<number>, focusWindowIds: Set<number> }
+// - Close newly created BLANK tabs; pull focus back for anything else
+// - Pull focus back from windows without focus tabs
+//
+// State lives in storage, never in a global. The side panel writes
+// chrome.storage.local['tabpilot_focus'] = { active, focusTabIds, hiddenTabIds, startTime }.
+// Every handler below reads it on demand, so Focus Mode keeps working after
+// Chrome stops and restarts this service worker. (The old code cached it in a
+// global filled by an async storage read at startup, so the event that woke the
+// worker was handled before the cache loaded and slipped through unblocked.)
+const FOCUS_KEY = 'tabpilot_focus';
+const FOCUS_NOTIFY_KEY = 'tabpilot_focus_notify_at'; // session: last "blocked" toast time
+const FOCUS_GUARD_ALARM = 'tabpilot-focus-guard';
 
-// Build focus state from storage data
-function buildFocusState(saved) {
-  if (!saved?.active || !saved.focusTabIds?.length) return null;
-  const focusTabIds = new Set(saved.focusTabIds);
-  // Derive which windows contain focus tabs (computed async below)
-  return { focusTabIds, focusWindowIds: new Set() };
-}
-
-// Refresh focusWindowIds from actual tab state
-async function refreshFocusWindowIds() {
-  if (!focusModeState) return;
+// Returns the Set of focus tab IDs, or null when Focus Mode is off.
+async function getFocusTabIds() {
   try {
-    const allTabs = await chrome.tabs.query({});
-    const windowIds = new Set();
-    for (const tab of allTabs) {
-      if (focusModeState.focusTabIds.has(tab.id)) {
-        windowIds.add(tab.windowId);
-      }
-    }
-    focusModeState.focusWindowIds = windowIds;
-  } catch {}
+    const { [FOCUS_KEY]: saved } = await chrome.storage.local.get(FOCUS_KEY);
+    if (!saved?.active || !saved.focusTabIds?.length) return null;
+    return new Set(saved.focusTabIds);
+  } catch (e) {
+    console.error('focus: could not read state:', e);
+    return null;
+  }
 }
 
-// Load persisted focus state on startup
-chrome.storage.local.get(['tabpilot_focus'], (data) => {
-  focusModeState = buildFocusState(data?.tabpilot_focus);
-  if (focusModeState) { refreshFocusWindowIds(); startFocusGuard(); }
-});
-
-// Listen for focus state changes from the sidepanel
-chrome.storage.onChanged.addListener((changes, area) => {
-  if (area === 'local' && changes.tabpilot_focus) {
-    focusModeState = buildFocusState(changes.tabpilot_focus.newValue);
-    if (focusModeState) { refreshFocusWindowIds(); startFocusGuard(); }
-    else { stopFocusGuard(); }
+// Save a changed focus-tab list back to storage; exit Focus Mode when empty.
+async function saveFocusTabIds(focusTabIds) {
+  const { [FOCUS_KEY]: saved } = await chrome.storage.local.get(FOCUS_KEY);
+  if (!saved?.active) return;
+  if (focusTabIds.size === 0) {
+    await chrome.storage.local.set({ [FOCUS_KEY]: null });
+  } else {
+    await chrome.storage.local.set({ [FOCUS_KEY]: { ...saved, focusTabIds: [...focusTabIds] } });
   }
-});
+}
 
 // Helper: find the best focus tab to switch to (prefer same window, then any)
-async function findFocusTab(preferWindowId) {
+async function findFocusTab(focusTabIds, preferWindowId) {
   const allTabs = await chrome.tabs.query({});
-  // Prefer a focus tab in the same window
   if (preferWindowId) {
-    const sameWindow = allTabs.find(t => t.windowId === preferWindowId && focusModeState.focusTabIds.has(t.id));
+    const sameWindow = allTabs.find(t => t.windowId === preferWindowId && focusTabIds.has(t.id));
     if (sameWindow) return sameWindow;
   }
-  // Any focus tab in any window
-  return allTabs.find(t => focusModeState.focusTabIds.has(t.id)) || null;
+  return allTabs.find(t => focusTabIds.has(t.id)) || null;
 }
 
 // Helper: force-switch to a focus tab
-async function enforceActiveFocusTab(preferWindowId) {
-  const tab = await findFocusTab(preferWindowId);
-  if (tab) {
-    await chrome.tabs.update(tab.id, { active: true });
-    await chrome.windows.update(tab.windowId, { focused: true });
+async function enforceActiveFocusTab(focusTabIds, preferWindowId) {
+  try {
+    const tab = await findFocusTab(focusTabIds, preferWindowId);
+    if (tab) {
+      await chrome.windows.update(tab.windowId, { focused: true });
+      await chrome.tabs.update(tab.id, { active: true });
+    }
+  } catch (e) {
+    console.warn('focus: could not switch back to a focus tab:', e);
   }
 }
 
-// Notify about a blocked focus-mode action. The side panel shows the toast;
-// the old in-page overlay went away with the scripting permission.
-let _lastNotifyTime = 0;
-function notifyFocusBlocked(reason) {
-  // Throttle — max once per 2 seconds
-  const now = Date.now();
-  if (now - _lastNotifyTime < 2000) return;
-  _lastNotifyTime = now;
-  chrome.runtime.sendMessage({ action: 'focus-blocked', reason }).catch(() => {});
+// Notify about a blocked focus-mode action. The side panel shows the toast.
+// Throttled to once per 2 s. The last-sent time is kept in storage.session so
+// the throttle still holds if the worker restarts between two blocked actions.
+async function notifyFocusBlocked(reason) {
+  try {
+    const now = Date.now();
+    const { [FOCUS_NOTIFY_KEY]: last = 0 } = await chrome.storage.session.get(FOCUS_NOTIFY_KEY);
+    if (now - last < 2000) return;
+    await chrome.storage.session.set({ [FOCUS_NOTIFY_KEY]: now });
+    await chrome.runtime.sendMessage({ action: 'focus-blocked', reason });
+  } catch {
+    // sendMessage rejects when no side panel is open to receive it — expected.
+  }
 }
 
-// Re-collapse hidden groups AND move them to the end (user may have expanded them)
+// Re-collapse hidden groups (user may have expanded them)
 async function recollapseHiddenGroups() {
   try {
     const groups = await chrome.tabGroups.query({});
@@ -150,64 +153,91 @@ async function recollapseHiddenGroups() {
         await chrome.tabGroups.update(g.id, { collapsed: true });
       }
     }
-  } catch {}
+  } catch (e) {
+    console.warn('focus: could not re-collapse hidden groups:', e);
+  }
 }
 
-// Periodic guard — catches cases where event listeners miss (e.g. Chrome internal navigation)
-let focusGuardInterval = null;
-function startFocusGuard() {
-  if (focusGuardInterval) return;
-  focusGuardInterval = setInterval(async () => {
-    if (!focusModeState) { stopFocusGuard(); return; }
-    try {
-      // Re-collapse any expanded Hidden groups
-      recollapseHiddenGroups();
-      // Ensure active tab in the focused Chrome window is a focus tab
-      const [activeTab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
-      if (!activeTab) return;
-      if (!focusModeState.focusTabIds.has(activeTab.id)) {
-        // Wrong tab or wrong window — force back
-        const focusTab = await findFocusTab();
-        if (focusTab) {
-          await chrome.windows.update(focusTab.windowId, { focused: true });
-          await chrome.tabs.update(focusTab.id, { active: true });
-        }
-      }
-    } catch {}
-  }, 1500); // light safety poll — event listeners do the real work
+// Safety net — catches cases the event listeners miss (e.g. Chrome-internal
+// navigation). Uses chrome.alarms, not setInterval: an interval dies with the
+// worker, an alarm wakes it back up. 0.5 min is the shortest alarm period
+// Chrome allows; the event listeners do the real, instant enforcement.
+async function syncFocusGuard(active) {
+  try {
+    if (active) {
+      const existing = await chrome.alarms.get(FOCUS_GUARD_ALARM);
+      if (!existing) await chrome.alarms.create(FOCUS_GUARD_ALARM, { periodInMinutes: 0.5 });
+    } else {
+      await chrome.alarms.clear(FOCUS_GUARD_ALARM);
+    }
+  } catch (e) {
+    console.error('focus: could not update guard alarm:', e);
+  }
 }
-function stopFocusGuard() {
-  if (focusGuardInterval) { clearInterval(focusGuardInterval); focusGuardInterval = null; }
+
+async function runFocusGuard() {
+  const focusTabIds = await getFocusTabIds();
+  if (!focusTabIds) { await syncFocusGuard(false); return; }
+  try {
+    // Drop focus tab IDs that no longer exist (tab IDs change after a browser
+    // restart). If none are left, Focus Mode can't work, so exit it cleanly
+    // instead of blocking every new tab with nothing to send the user back to.
+    const allTabs = await chrome.tabs.query({});
+    const liveIds = new Set(allTabs.map(t => t.id));
+    const stillOpen = new Set([...focusTabIds].filter(id => liveIds.has(id)));
+    if (stillOpen.size !== focusTabIds.size) {
+      await saveFocusTabIds(stillOpen);
+      if (stillOpen.size === 0) return;
+    }
+    await recollapseHiddenGroups();
+    const [activeTab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+    if (activeTab && !stillOpen.has(activeTab.id)) {
+      await enforceActiveFocusTab(stillOpen);
+    }
+  } catch (e) {
+    console.warn('focus guard error:', e);
+  }
 }
+
+// Keep the guard alarm in step with Focus Mode, both on worker start and when
+// the side panel turns Focus Mode on or off.
+(async () => { await syncFocusGuard(!!(await getFocusTabIds())); })();
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === 'local' && changes[FOCUS_KEY]) {
+    const v = changes[FOCUS_KEY].newValue;
+    syncFocusGuard(!!(v?.active && v.focusTabIds?.length));
+  }
+});
+chrome.alarms.onAlarm.addListener((a) => {
+  if (a.name === FOCUS_GUARD_ALARM) runFocusGuard();
+});
 
 // Tab events
-chrome.tabs.onCreated.addListener((tab) => {
+chrome.tabs.onCreated.addListener(async (tab) => {
   notifySidepanel();
+  const focusTabIds = await getFocusTabIds();
   // Focus mode: keep the user on their focus tabs WITHOUT destroying content.
-  if (focusModeState && !focusModeState.focusTabIds.has(tab.id)) {
+  if (focusTabIds && !focusTabIds.has(tab.id)) {
     // Only auto-close a brand-new BLANK tab (Ctrl+T / new-tab page) — there is
     // nothing to lose. Tabs opened with a real URL (links, restored sessions)
     // are never closed; we just pull focus back to a focus tab and notify.
     const url = tab.pendingUrl || tab.url || '';
     const isBlank = url === '' || url === 'about:blank' || url.startsWith('chrome://newtab');
     if (isBlank) {
-      chrome.tabs.remove(tab.id).catch(() => {});
+      try { await chrome.tabs.remove(tab.id); } catch { /* already gone */ }
     }
-    enforceActiveFocusTab(tab.windowId);
-    notifyFocusBlocked('new-tab');
+    await enforceActiveFocusTab(focusTabIds, tab.windowId);
+    await notifyFocusBlocked('new-tab');
   }
 });
-chrome.tabs.onRemoved.addListener((tabId) => {
+chrome.tabs.onRemoved.addListener(async (tabId) => {
   notifySidepanel();
-  // If a focus tab was closed, update our state
-  if (focusModeState && focusModeState.focusTabIds.has(tabId)) {
-    focusModeState.focusTabIds.delete(tabId);
-    refreshFocusWindowIds();
-    // If no focus tabs left, auto-exit focus mode
-    if (focusModeState.focusTabIds.size === 0) {
-      focusModeState = null;
-      chrome.storage.local.set({ tabpilot_focus: null });
-    }
+  // If a focus tab was closed, update stored state (auto-exits when none left)
+  const focusTabIds = await getFocusTabIds();
+  if (focusTabIds?.has(tabId)) {
+    focusTabIds.delete(tabId);
+    try { await saveFocusTabIds(focusTabIds); }
+    catch (e) { console.error('focus: could not save state after tab close:', e); }
   }
 });
 chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
@@ -216,93 +246,95 @@ chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
   }
 });
 chrome.tabs.onMoved.addListener(notifySidepanel);
-chrome.tabs.onActivated.addListener((activeInfo) => {
+chrome.tabs.onActivated.addListener(async (activeInfo) => {
   notifySidepanel();
   // Focus mode: if user activated a non-focus tab, force back + re-collapse hidden groups
-  if (focusModeState && !focusModeState.focusTabIds.has(activeInfo.tabId)) {
-    enforceActiveFocusTab(activeInfo.windowId);
-    recollapseHiddenGroups();
-    notifyFocusBlocked('switch-tab');
+  const focusTabIds = await getFocusTabIds();
+  if (focusTabIds && !focusTabIds.has(activeInfo.tabId)) {
+    await enforceActiveFocusTab(focusTabIds, activeInfo.windowId);
+    await recollapseHiddenGroups();
+    await notifyFocusBlocked('switch-tab');
   }
 });
 chrome.tabs.onAttached.addListener(notifySidepanel);
 chrome.tabs.onDetached.addListener(notifySidepanel);
 
 // Retry sidePanel.open with multiple attempts — Chrome often rejects the first
-// call when a window is newly created or focused (no user gesture context yet)
+// call when a window is newly created or focused (no user gesture context yet).
+// Returns true once it opens. The short setTimeout delays (max ~6 s total) run
+// while the triggering window event keeps the worker alive.
 async function retrySidePanelOpen(windowId, delays) {
   for (const delay of delays) {
     await new Promise(r => setTimeout(r, delay));
     try {
       await chrome.sidePanel.open({ windowId });
-      return; // success — stop retrying
+      return true;
     } catch { /* expected on early attempts */ }
+  }
+  return false;
+}
+
+// Windows where the side panel is confirmed open. In-memory on purpose: if the
+// worker restarts and forgets, the only effect is one extra (harmless) open
+// attempt the next time that window gains focus.
+const panelOpenWindows = new Set();
+
+async function openPanelAndRemember(windowId, delays) {
+  try {
+    if (await retrySidePanelOpen(windowId, delays)) panelOpenWindows.add(windowId);
+  } catch (e) {
+    console.warn('side panel open failed:', e);
   }
 }
 
-// Track which windows have the side panel confirmed open
-const panelOpenWindows = new Set();
-
 // Window events — also auto-open side panel in new/focused windows
-chrome.windows.onCreated.addListener((window) => {
+chrome.windows.onCreated.addListener(async (window) => {
   notifySidepanel();
+  if (window.type !== 'normal') return;
   // Focus mode: NEVER close a window (it may hold real tabs the user wants).
   // Just pull focus back to a focus window and notify — onFocusChanged also
   // keeps the user on a focus window after this.
-  if (focusModeState && window.type === 'normal') {
-    enforceActiveFocusTab();
-    notifyFocusBlocked('new-window');
+  const focusTabIds = await getFocusTabIds();
+  if (focusTabIds) {
+    await enforceActiveFocusTab(focusTabIds);
+    await notifyFocusBlocked('new-window');
   }
-  if (window.type === 'normal') {
-    retrySidePanelOpen(window.id, [100, 300, 700, 1500, 3000]).then(() => {
-      panelOpenWindows.add(window.id);
-    });
-  }
+  await openPanelAndRemember(window.id, [100, 300, 700, 1500, 3000]);
 });
 chrome.windows.onRemoved.addListener((windowId) => {
   notifySidepanel();
   panelOpenWindows.delete(windowId);
 });
-chrome.windows.onFocusChanged.addListener((windowId) => {
+chrome.windows.onFocusChanged.addListener(async (windowId) => {
   notifySidepanel();
 
   // WINDOW_ID_NONE means Chrome lost focus (user switched to another app) — allow this
   if (windowId === chrome.windows.WINDOW_ID_NONE) return;
 
   if (!panelOpenWindows.has(windowId)) {
-    retrySidePanelOpen(windowId, [50, 200, 500, 1200]).then(() => {
-      panelOpenWindows.add(windowId);
-    });
+    openPanelAndRemember(windowId, [50, 200, 500, 1200]); // runs alongside the focus check
   }
 
-  // Focus mode: block switching between Chrome windows
-  // Only allow the window(s) that contain focus tabs
-  if (focusModeState) {
-    (async () => {
-      try {
-        // Check if this Chrome window has any focus tabs
-        const winTabs = await chrome.tabs.query({ windowId });
-        const hasFocusTab = winTabs.some(t => focusModeState?.focusTabIds.has(t.id));
-
-        if (!hasFocusTab) {
-          // This is a non-focus Chrome window — force back to a focus window
-          const focusTab = await findFocusTab();
-          if (focusTab) {
-            // Focus the correct window first, then activate the tab
-            await chrome.windows.update(focusTab.windowId, { focused: true });
-            await chrome.tabs.update(focusTab.id, { active: true });
-          }
-          notifyFocusBlocked('switch-tab');
-        } else {
-          // Correct window, but ensure active tab is a focus tab
-          const [activeTab] = await chrome.tabs.query({ windowId, active: true });
-          if (activeTab && !focusModeState.focusTabIds.has(activeTab.id)) {
-            const focusTab = winTabs.find(t => focusModeState.focusTabIds.has(t.id));
-            if (focusTab) await chrome.tabs.update(focusTab.id, { active: true });
-          }
-        }
-      } catch {}
-    })();
+  // Focus mode: only allow the window(s) that contain focus tabs
+  const focusTabIds = await getFocusTabIds();
+  if (!focusTabIds) return;
+  try {
+    const winTabs = await chrome.tabs.query({ windowId });
+    const hasFocusTab = winTabs.some(t => focusTabIds.has(t.id));
+    if (!hasFocusTab) {
+      // Non-focus Chrome window — force back to a focus window
+      await enforceActiveFocusTab(focusTabIds);
+      await notifyFocusBlocked('switch-tab');
+    } else {
+      // Correct window, but ensure active tab is a focus tab
+      const activeTab = winTabs.find(t => t.active);
+      if (activeTab && !focusTabIds.has(activeTab.id)) {
+        const focusTab = winTabs.find(t => focusTabIds.has(t.id));
+        if (focusTab) await chrome.tabs.update(focusTab.id, { active: true });
+      }
+    }
+  } catch (e) {
+    console.warn('focus: window check failed:', e);
   }
 });
 
@@ -360,7 +392,9 @@ async function bankTimeSegment() {
     const days = Object.keys(data).sort();
     while (days.length > 35) delete data[days.shift()];
     await chrome.storage.local.set({ [TIME_KEY]: data });
-  } catch {}
+  } catch (e) {
+    console.error('time tracking: could not save time:', e);
+  }
 }
 
 async function startTimeSegment(domain) {
@@ -370,27 +404,50 @@ async function startTimeSegment(domain) {
 
 // Bank whatever was accruing, then start a fresh segment for the currently
 // focused tab — or pause (no segment) if idle / no focused window.
-let _retrackLock = false;
-async function retrackTime() {
-  if (_retrackLock) return;
-  _retrackLock = true;
+async function retrackOnce() {
+  await bankTimeSegment();
+  let domain = null;
   try {
-    await bankTimeSegment();
-    let domain = null;
-    try {
-      const idle = await chrome.idle.queryState(IDLE_THRESHOLD_S);
-      if (idle === 'active') {
-        const win = await chrome.windows.getLastFocused({ populate: false });
-        if (win?.focused && win.id !== chrome.windows.WINDOW_ID_NONE) {
-          const [tab] = await chrome.tabs.query({ active: true, windowId: win.id });
-          domain = tab ? timeDomain(tab.url) : null;
-        }
+    const idle = await chrome.idle.queryState(IDLE_THRESHOLD_S);
+    if (idle === 'active') {
+      const win = await chrome.windows.getLastFocused({ populate: false });
+      if (win?.focused && win.id !== chrome.windows.WINDOW_ID_NONE) {
+        const [tab] = await chrome.tabs.query({ active: true, windowId: win.id });
+        domain = tab ? timeDomain(tab.url) : null;
       }
-    } catch {}
-    await startTimeSegment(domain);
-  } finally {
-    _retrackLock = false;
+    }
+  } catch (e) {
+    console.warn('time tracking: could not read focused tab:', e);
   }
+  await startTimeSegment(domain);
+}
+
+// Run retrackOnce one at a time, WITHOUT dropping events.
+// The old code used a boolean lock and simply returned when an event arrived
+// while a run was in progress. Switching tab and window together fires
+// onFocusChanged and onActivated back to back, so the second event was thrown
+// away and time kept going to the previous site until the next event or the
+// 1-minute alarm. Now an event that arrives mid-run marks "run again", and one
+// more run picks up the latest focused tab.
+// In-memory on purpose: this only orders work inside one worker lifetime. The
+// segment being timed lives in storage.session, so a worker restart loses no
+// tracked time.
+let _retrackRun = null;   // Promise of the run in progress, or null
+let _retrackAgain = false;
+function retrackTime() {
+  if (_retrackRun) { _retrackAgain = true; return _retrackRun; }
+  _retrackRun = (async () => {
+    try {
+      do {
+        _retrackAgain = false;
+        try { await retrackOnce(); }
+        catch (e) { console.error('time tracking error:', e); }
+      } while (_retrackAgain);
+    } finally {
+      _retrackRun = null;
+    }
+  })();
+  return _retrackRun;
 }
 
 try {

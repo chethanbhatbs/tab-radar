@@ -225,7 +225,7 @@ export function ProfilePanel() {
           <div className="flex items-start gap-1.5 px-2 py-1.5 rounded-md bg-primary/[0.04] border border-primary/10">
             <ShieldCheck size={11} className="text-primary shrink-0 mt-0.5" strokeWidth={2} />
             <p className="text-[11px] text-muted-foreground/80 leading-relaxed">
-              <span className="font-semibold text-primary">100% Safe</span> — The script only reads Chrome's profile names (not passwords, history, or browsing data). It makes zero network requests. You can <a href="#" onClick={(e) => { e.preventDefault(); if (isExtensionContext()) chrome.tabs.create({ url: 'https://github.com/chethanbhatbs/tab-radar/blob/main/native-host/tabpilot_profiles.py' }); }} className="underline text-primary/80 hover:text-primary">review the source code</a>.
+              <span className="font-semibold text-primary">What the helper reads</span> — Your Chrome profile names and pictures, and the Google account name and email signed in to each. To tell which profile you are in, it also looks in each profile's settings and Tab Radar's saved data, and at running Chrome processes. It does not read passwords, history, or the pages you visit. Tab Radar keeps your current profile's name, email, and picture on this computer to show them. Nothing is sent over the internet. You can <a href="#" onClick={(e) => { e.preventDefault(); if (isExtensionContext()) chrome.tabs.create({ url: 'https://github.com/chethanbhatbs/tab-radar/blob/main/native-host/tabpilot_profiles.py' }); }} className="underline text-primary/80 hover:text-primary">review the source code</a>.
             </p>
           </div>
 
