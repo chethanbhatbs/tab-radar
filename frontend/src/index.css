@@ -114,14 +114,14 @@
     /* Chrome's own UI font */
     --ax-font: system-ui, sans-serif;
     /* Type scale for the side panel: tune every size here */
-    --fs-title: 12.5px; /* tab titles, panel base */
-    --fs-meta: 11px;    /* domain line, counts, window summary, kbd hint */
-    --fs-ui: 12.5px;    /* search field, menu items */
-    --fs-head: 12px;    /* window and site headers */
-    --fs-foot: 12px;    /* footer stats, select bar, buttons */
-    --fs-hint: 11.5px;  /* tooltips */
-    --lh-title: 16px;
-    --lh-meta: 14px;
+    --fs-title: 11.5px; /* tab titles, panel base */
+    --fs-meta: 10px;     /* domain line, counts, window summary, kbd hint */
+    --fs-ui: 11.5px;    /* search field, menu items */
+    --fs-head: 11px;    /* window and site headers */
+    --fs-foot: 11px;    /* footer stats, select bar, buttons */
+    --fs-hint: 10.5px;  /* tooltips */
+    --lh-title: 15px;
+    --lh-meta: 13px;
 
     accent-color: var(--tr-accent);
     scrollbar-color: var(--ax-border-em) transparent;
