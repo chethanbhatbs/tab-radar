@@ -480,7 +480,7 @@ html, body { height: 100%; margin: 0; overflow: hidden; }
 .tr-win .wc { color: var(--ax-text-2); font-size: var(--fs-head); font-weight: 500; font-variant-numeric: tabular-nums; }
 .tr-win .dot { width: 6px; height: 6px; border-radius: 9999px; background: var(--tr-accent); flex-shrink: 0; }
 .tr-win .ws { font-size: var(--fs-meta); color: var(--ax-text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 1.25; margin-top: 2px; }
-.tr-win-tabs { padding-block-end: 2px; }
+.tr-win-tabs { padding-block-end: 2px; padding-inline-start: 21px; } /* favicon lines up under the window icon */
 /* Focused rows scroll clear of a stuck header */
 [data-testid="sidebar"] [data-radix-scroll-area-viewport] { scroll-padding-block-start: 48px; }
 
