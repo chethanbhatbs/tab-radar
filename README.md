@@ -5,13 +5,13 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/chethanbhatbs/tab-radar/releases/latest"><img alt="Download Tab Radar" src="https://img.shields.io/badge/Download-2ea44f?style=for-the-badge&logo=googlechrome&logoColor=white"></a>
+  <a href="https://chromewebstore.google.com/detail/tab-radar/obknkmeiohhpgmpnpiflfbcmeihbhgep"><img alt="Add to Chrome" src="https://img.shields.io/badge/Add%20to%20Chrome-2ea44f?style=for-the-badge&logo=googlechrome&logoColor=white"></a>
   &nbsp;
   <a href="https://chethanbhatbs.github.io/tab-radar/"><img alt="Live demo" src="https://img.shields.io/badge/Live%20Demo-2563eb?style=for-the-badge&logo=googlechrome&logoColor=white"></a>
 </p>
 
 <p align="center">
-  <sub>Download the zip, then <code>chrome://extensions</code> → Developer mode → Load unpacked · Manifest V3 · 100% private</sub>
+  <sub>Free on the Chrome Web Store · Manifest V3 · 100% private</sub>
 </p>
 
 ---
@@ -153,7 +153,12 @@ A guided tour highlights key features when you first install Tab Radar.
 
 ## Installation
 
-### Quick Install (3 steps)
+### Install from the Chrome Web Store (recommended)
+
+1. Open [Tab Radar on the Chrome Web Store](https://chromewebstore.google.com/detail/tab-radar/obknkmeiohhpgmpnpiflfbcmeihbhgep) and click **Add to Chrome**.
+2. Click the Tab Radar icon in the toolbar, or press `Ctrl+Shift+E` (`Cmd+Shift+E` on Mac).
+
+### Manual install from the zip (3 steps)
 
 1. **Download the zip from the [latest release](https://github.com/chethanbhatbs/tab-radar/releases/latest)** (built and attached by CI on every release) and extract it to a folder you keep around.
 
