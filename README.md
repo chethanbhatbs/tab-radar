@@ -5,14 +5,24 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/chethanbhatbs/tab-radar/releases/latest"><img alt="Download Tab Radar" src="https://img.shields.io/badge/Download-2ea44f?style=for-the-badge&logo=googlechrome&logoColor=white"></a>
+  <a href="https://chromewebstore.google.com/detail/tab-radar/obknkmeiohhpgmpnpiflfbcmeihbhgep"><img alt="Add to Chrome" src="https://img.shields.io/badge/Add%20to%20Chrome-2ea44f?style=for-the-badge&logo=googlechrome&logoColor=white"></a>
   &nbsp;
   <a href="https://chethanbhatbs.github.io/tab-radar/"><img alt="Live demo" src="https://img.shields.io/badge/Live%20Demo-2563eb?style=for-the-badge&logo=googlechrome&logoColor=white"></a>
 </p>
 
 <p align="center">
-  <sub>Download the zip, then <code>chrome://extensions</code> → Developer mode → Load unpacked · Manifest V3 · 100% private</sub>
+  <sub>Free on the Chrome Web Store · Manifest V3 · 100% private</sub>
 </p>
+
+<p align="center">
+  <img src="docs/store/01-duplicates.png" alt="Tab Radar closing duplicate tabs in one click" width="720">
+</p>
+
+**What it does best**
+
+- **Close duplicate tabs in one click.** Tab Radar finds every duplicate across all windows and closes them together.
+- **Switch Chrome profiles from the side panel.** See all your profiles and jump to any one in a click. *(macOS and Linux, one-time helper install, off by default.)*
+- **Focus mode.** Pick the tabs you are working on. Tab Radar steers you back to them without closing anything.
 
 ---
 
@@ -30,6 +40,32 @@
 ---
 
 ## Features
+
+### Close Duplicate Tabs
+Duplicates are automatically detected and highlighted with a badge. The stats bar shows the duplicate count. The duplicate panel at the bottom lists all duplicates grouped by URL, with one-click "Close All Duplicates". Detection includes `chrome://` and `chrome-extension://` pages (new tab, settings, etc.).
+
+### Chrome Profile Switching
+Switch between Chrome profiles directly from the sidebar. Requires a one-time native messaging host setup (lightweight Python script). Features:
+- **Profile list** with avatars, names, and email addresses
+- **One-click switch** to any profile (opens that profile's Chrome window)
+- **Sync Profiles** button to pick up newly created profiles
+- **Remove profiles** from Tab Radar (per-profile, without affecting Chrome)
+- **Identity selection**, each Chrome profile identifies itself via user selection, cached per-profile in `chrome.storage.local`
+- **Setup wizard** with copy-paste Terminal commands and safety notice
+
+Chrome has no extension API for listing or switching profiles, so this needs a small local helper. See [Set up profile switching](#set-up-profile-switching-optional).
+
+<img src="docs/store/02-profiles.png" alt="Profile switching in Tab Radar" width="640">
+
+### Focus Mode
+Pick the tabs you want to concentrate on and start a focus session. Focus Mode is **non-destructive**, it never closes your content tabs or windows:
+- Your focus set stands out; other tabs are dimmed / grouped
+- Switching to a non-focus tab or window gently redirects you back, your other tabs and windows stay open
+- Only brand-new **blank** tabs (Ctrl/Cmd+T) are auto-closed; nothing with content is ever destroyed
+- A lightweight periodic guard plus event listeners keep you on track; an always-visible Exit ends the session
+- Focus state persists across panel reloads and syncs across all windows
+
+<img src="docs/store/03-focus.png" alt="Focus mode in Tab Radar" width="640">
 
 ### Tab Tree View
 See all your windows and tabs in a collapsible tree. Tabs are organized by window, with Chrome tab groups shown with matching colored borders. Collapse or expand any window or group. Each window shows a summary of its most-visited domains.
@@ -51,14 +87,6 @@ Two ways to close from the action bar:
 - **Close rest (N)** — the inverse: keeps the tabs you selected and closes everything else. Handy when you only want to keep two tabs out of fifty. It always asks for confirmation first, and the prompt tells you if any window will disappear entirely.
 
 Both show an **Undo** in the toast afterwards, and both keep pinned tabs and tabs hidden by Focus Mode. Right-clicking a tab and choosing **Close other tabs** follows the same rules, scoped to that tab's window.
-
-### Focus Mode
-Pick the tabs you want to concentrate on and start a focus session. Focus Mode is **non-destructive**, it never closes your content tabs or windows:
-- Your focus set stands out; other tabs are dimmed / grouped
-- Switching to a non-focus tab or window gently redirects you back, your other tabs and windows stay open
-- Only brand-new **blank** tabs (Ctrl/Cmd+T) are auto-closed; nothing with content is ever destroyed
-- A lightweight periodic guard plus event listeners keep you on track; an always-visible Exit ends the session
-- Focus state persists across panel reloads and syncs across all windows
 
 ### Local Favicons
 Favicons come from Chrome's built-in `_favicon` API, served from Chrome's own local favicon cache:
@@ -87,9 +115,6 @@ Suspended tabs stay in the sidebar, dimmed, with a pause icon in place of the fa
 ### Auto-Close Rules
 Set time-based rules to automatically close idle tabs. Choose from presets (15min, 30min, 1hr, 2hr) or set a custom timer. Whitelist specific domains (e.g., `mail.google.com`) to keep them safe, subdomain-aware matching means whitelisting `google.com` also protects `docs.google.com`. The at-risk tab preview shows which tabs will be closed and how much time they have left. Tabs are **actually auto-closed** when their inactivity timer expires, with a toast notification for each closed tab. Tab activity is tracked in real time, switching to a tab immediately removes it from the at-risk list.
 
-### Duplicate Detection
-Duplicates are automatically detected and highlighted with a badge. The stats bar shows the duplicate count. The duplicate panel at the bottom lists all duplicates grouped by URL, with one-click "Close All Duplicates". Detection includes `chrome://` and `chrome-extension://` pages (new tab, settings, etc.).
-
 ### Tab Notes
 Right-click any tab to attach a note. Notes persist across sessions via `chrome.storage` and show as a small badge on the tab. A dedicated Notes panel lists all annotated tabs for quick reference.
 
@@ -98,15 +123,6 @@ Visualize your browsing patterns with an interactive heatmap. View activity acro
 
 ### Tab Timeline
 A 7-day browsing activity grid (GitHub contributions-style). Each cell represents one hour, colored by activity intensity. Click any cell to see active minutes, intensity percentage, and top domains for that hour. Includes a "NOW" indicator, daily breakdown bars, and a color legend. Live data from `chrome.history`.
-
-### Chrome Profile Switching
-Switch between Chrome profiles directly from the sidebar. Requires a one-time native messaging host setup (lightweight Python script). Features:
-- **Profile list** with avatars, names, and email addresses
-- **One-click switch** to any profile (opens that profile's Chrome window)
-- **Sync Profiles** button to pick up newly created profiles
-- **Remove profiles** from Tab Radar (per-profile, without affecting Chrome)
-- **Identity selection**, each Chrome profile identifies itself via user selection, cached per-profile in `chrome.storage.local`
-- **Setup wizard** with copy-paste Terminal commands and safety notice
 
 ### Drag & Drop
 Reorder tabs within a window by dragging. Drag tabs between windows to move them. A drop indicator shows exactly where the tab will land. Pinned tabs cannot be dragged (a toast explains why).
@@ -153,7 +169,12 @@ A guided tour highlights key features when you first install Tab Radar.
 
 ## Installation
 
-### Quick Install (3 steps)
+### Install from the Chrome Web Store (recommended)
+
+1. Open [Tab Radar on the Chrome Web Store](https://chromewebstore.google.com/detail/tab-radar/obknkmeiohhpgmpnpiflfbcmeihbhgep) and click **Add to Chrome**.
+2. Click the Tab Radar icon in the toolbar, or press `Ctrl+Shift+E` (`Cmd+Shift+E` on Mac).
+
+### Manual install from the zip (3 steps)
 
 1. **Download the zip from the [latest release](https://github.com/chethanbhatbs/tab-radar/releases/latest)** (built and attached by CI on every release) and extract it to a folder you keep around.
 
@@ -179,15 +200,16 @@ bash build-extension.sh
 
 Then load `extension/tabpilot` via **Load unpacked** as above. After code changes, re-run `build-extension.sh` and reload the extension.
 
-5. Click the Tab Radar icon in the toolbar (or press `Cmd+Shift+E`) to open the sidebar.
+### Set up profile switching (optional)
 
-6. **(Optional) Set up profile switching:**
-   ```bash
-   cd native-host
-   bash install.sh
-   # Paste your extension ID when prompted (find it at chrome://extensions)
-   ```
-   Then restart Chrome. The Profiles panel will now show your Chrome profiles.
+macOS and Linux only. Run once, from a clone of this repo:
+
+```bash
+cd tab-radar/native-host
+bash install.sh obknkmeiohhpgmpnpiflfbcmeihbhgep
+```
+
+The ID is the Chrome Web Store build. If you loaded the extension unpacked, use the ID shown at `chrome://extensions` instead. Then restart Chrome and open **Profiles** in Tab Radar.
 
 ---
 
